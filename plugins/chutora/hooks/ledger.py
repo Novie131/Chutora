@@ -11,6 +11,7 @@
 - 品質：真失誤（tool_fail／repeat_error，不含使用者中斷）與守門攔截（guard_ask／guard_deny）分開列——
   被攔下是刻意設計的，不算失誤。
 - 派工：delegation_result 摘要開頭的「狀態：完成｜失敗｜需要決策」「驗證：通過｜未驗證｜失敗」；沒照格式的記成未標示。
+  Claude Code 內部的分支 agent（internal_agent，舊紀錄是 agent=subagent）不算派工。
 - 實際用量：這些對話在 ~/.claude/projects 的對話紀錄裡 assistant 的 usage 加總（找不到就略過這一段）。
 
 collect() 回傳的 dict 就是 `ledger json` 的輸出，也給之後的消融比對與跨平台彙總用。
@@ -206,7 +207,7 @@ def collect(ddirs, days=DAYS, now=None, transcripts=None):
             elif sig == "reread":
                 reread["n"] += 1
                 reread["chars"] += _int(r.get("saved_chars"))
-            elif sig == "delegation_result":
+            elif sig == "delegation_result" and r.get("agent") != "subagent":  # 舊紀錄的 subagent＝內部分支 agent
                 a = agents.setdefault(str(r.get("agent") or "subagent"),
                                       {"n": 0, "done": 0, "failed": 0, "decision": 0, "unmarked": 0, "verified": 0})
                 a["n"] += 1

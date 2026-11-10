@@ -121,8 +121,18 @@ COMPACT_SUMMARY_PREFIX = "This session is being continued from a previous conver
 OVERHEAD_CALIBRATION = 1.5
 
 
+# 成對的 <system-reminder>…</system-reminder> 區塊（沒有結束標籤的不算，避免吞掉使用者真正打的字）
+_REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+
+
+def _has_text(t):
+    """去掉 system-reminder 區塊後還有沒有內容。"""
+    return isinstance(t, str) and bool(_REMINDER_RE.sub("", t).strip())
+
+
 def is_real_prompt(d):
-    """使用者真正打的提示：不是 tool_result、不是 meta、不是子 agent（isSidechain）。"""
+    """使用者真正打的提示：不是 tool_result、不是 meta、不是子 agent（isSidechain），
+    也不是整段只有 <system-reminder> 的訊息（Cowork 開頭的 device bridge 通知沒有 isMeta）。"""
     if not isinstance(d, dict) or d.get("type") != "user" or d.get("isSidechain") or d.get("isMeta"):
         return False
     if d.get("isCompactSummary") or d.get("isVisibleInTranscriptOnly"):  # /compact 之後的壓縮摘要
@@ -132,11 +142,13 @@ def is_real_prompt(d):
         return False
     c = m.get("content")
     if isinstance(c, str):
-        return bool(c.strip()) and not c.lstrip().startswith(COMPACT_SUMMARY_PREFIX)
+        return _has_text(c) and not c.lstrip().startswith(COMPACT_SUMMARY_PREFIX)
     if isinstance(c, list):
         if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in c):
             return False
-        return any(isinstance(b, dict) and b.get("type") in ("text", "image") for b in c)
+        return any(isinstance(b, dict) and (b.get("type") == "image" or
+                                            (b.get("type") == "text" and _has_text(b.get("text"))))
+                   for b in c)
     return False
 
 

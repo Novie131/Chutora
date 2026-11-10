@@ -81,6 +81,13 @@ class ObserveTest(unittest.TestCase):
         self.assertEqual(b["agent"], "Explore")
         self.assertEqual(b["summary"], os.path.join("src", "a.py"))
 
+    def test_subagent_stop_without_agent_type_is_internal(self):
+        # Claude Code 內部的分支 agent（下一句提示建議、離開時的回顧）也會觸發 SubagentStop，但不帶 agent_type：不算派工
+        self.hook({"hook_event_name": "SubagentStop", "last_assistant_message": "好，先改語言預設"})
+        (a,) = self.obs()
+        self.assertEqual(a["signal"], "internal_agent")
+        self.assertEqual(a["agent"], "internal")
+
     def test_user_signals(self):
         for p in ("不對，我不是要這個", "that's not what I asked for", "2", "幫我把 README 改短一點", "選 B"):
             self.hook({"hook_event_name": "UserPromptSubmit", "prompt": p})

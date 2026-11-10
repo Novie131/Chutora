@@ -355,3 +355,40 @@ class CompactSummaryTest(unittest.TestCase):
         self.assertFalse(usage.is_real_prompt(base))
         self.assertFalse(usage.is_real_prompt({**base, "isCompactSummary": True, "message": {"role": "user", "content": "摘要"}}))
         self.assertTrue(usage.is_real_prompt({"type": "user", "message": {"role": "user", "content": "跑測試"}}))
+
+
+class SystemReminderOnlyTest(unittest.TestCase):
+    """Cowork 開頭會插入一則整段是 <system-reminder> 的 user 訊息（device bridge 通知，沒有 isMeta），不算使用者提示。"""
+
+    def setUp(self):
+        sys.path.insert(0, str(HOOKS))
+        import usage
+        self.u = usage
+
+    def msg(self, content):
+        return {"type": "user", "message": {"role": "user", "content": content}}
+
+    def test_reminder_only_string_not_prompt(self):
+        self.assertFalse(self.u.is_real_prompt(self.msg("<system-reminder>\nDevice bridge connected.\n</system-reminder>")))
+        self.assertFalse(self.u.is_real_prompt(self.msg(
+            "  <system-reminder>a</system-reminder>\n\n<system-reminder>b</system-reminder>  ")))
+
+    def test_reminder_only_blocks_not_prompt(self):
+        self.assertFalse(self.u.is_real_prompt(self.msg([
+            {"type": "text", "text": "<system-reminder>通知</system-reminder>"},
+            {"type": "text", "text": "\n"}])))
+
+    def test_reminder_plus_real_text_is_prompt(self):
+        self.assertTrue(self.u.is_real_prompt(self.msg("<system-reminder>x</system-reminder>\n跑測試")))
+        self.assertTrue(self.u.is_real_prompt(self.msg([
+            {"type": "text", "text": "<system-reminder>x</system-reminder>"},
+            {"type": "text", "text": "跑測試"}])))
+
+    def test_reminder_plus_image_is_prompt(self):
+        self.assertTrue(self.u.is_real_prompt(self.msg([
+            {"type": "text", "text": "<system-reminder>x</system-reminder>"},
+            {"type": "image", "source": {}}])))
+
+    def test_unclosed_reminder_still_counts(self):
+        # 沒有結束標籤就不當成提醒區塊：寧可多算一則，也不要吞掉使用者真正打的字
+        self.assertTrue(self.u.is_real_prompt(self.msg("<system-reminder> 使用者貼了一半的標籤")))

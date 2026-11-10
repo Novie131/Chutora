@@ -555,19 +555,19 @@ class SessionStartMemoryTest(SessionStartBase):
         self.assertEqual(ctx.count(self.NOTE_KEY), 2)
 
     def test_byte_cap_truncates_on_whole_lines_with_chinese(self):
-        # 每行 3 個中文字 = 9 bytes + 換行 = 10 bytes；12000 bytes 上限 -> 剛好 1200 行，但行數上限先到，改用長行
+        # 每行 3 + 300 bytes + 換行；6000 bytes 上限 -> 19 行，行數上限 80 不會先到
         line = "中" * 100  # 300 bytes + 1
         (self.mem / "handoff.md").write_text(
             "".join(f"{i:03d}{line}\n" for i in range(70)), encoding="utf-8")
         raw = self.run_hook().stdout.encode("utf-8")
         out = raw.decode("utf-8")  # 必須是合法 UTF-8
-        self.assertIn("（內容超過 12000 bytes，已截斷）", out)
+        self.assertIn("（handoff 超過 6000 bytes，後面已截斷", out)
         body = out.split(self.NOTE_KEY, 1)[1]
         rows = [l for l in body.splitlines() if l.startswith(("0", "1"))]
         self.assertTrue(rows)
         for l in rows:
             self.assertEqual(l, l[:3] + line)  # 沒有半行
-        self.assertLessEqual(sum(len(l.encode()) + 1 for l in rows), 12000)
+        self.assertLessEqual(sum(len(l.encode()) + 1 for l in rows), 6000)
         self.assertLess(len(rows), 70)
 
     def test_memory_byte_cap_is_16000(self):
@@ -592,7 +592,7 @@ class SessionStartMemoryTest(SessionStartBase):
     def test_single_overlong_first_line(self):
         (self.mem / "handoff.md").write_text("中" * 10000 + "\nSECOND\n", encoding="utf-8")
         out = self.ctx()
-        self.assertIn("（內容超過 12000 bytes，已截斷）", out)
+        self.assertIn("（handoff 超過 6000 bytes，後面已截斷", out)
         self.assertNotIn("中中中", out)
         self.assertNotIn("SECOND", out)
 
@@ -603,6 +603,28 @@ class SessionStartMemoryTest(SessionStartBase):
         self.assertIn("已截斷", out)
         self.assertNotIn("yyyy", out)
         self.assertNotIn("AFTER", out)
+
+    def test_handoff_cut_hint_points_to_full_file_and_asks_to_slim(self):
+        # handoff 變胖時：提示附完整檔路徑、請瘦身並歸檔；MEMORY.md 截斷仍用預設文字
+        (self.mem / "handoff.md").write_text("".join(f"H{i:03d}{'x' * 196}\n" for i in range(60)))
+        out = self.ctx()
+        self.assertIn(str(self.mem / "handoff.md") + "。它太長了", out)
+        self.assertIn("handoff-archive.md", out)
+        self.assertIn("H028", out)  # 29 行 × 201 bytes = 5829 <= 6000
+        self.assertNotIn("H029", out)
+        self.assertNotIn("（內容超過", out)
+
+    def test_handoff_cut_hint_english(self):
+        (self.mem / "handoff.md").write_text("y" * 7000 + "\n")
+        out = self.ctx(CHUTORA_LANG="en")
+        self.assertIn("(Handoff is over 6000 bytes and was cut here; full text: " + str(self.mem / "handoff.md"), out)
+        self.assertIn("handoff-archive.md", out)
+
+    def test_handoff_under_cap_has_no_hint(self):
+        (self.mem / "handoff.md").write_text("".join(f"H{i:03d}{'x' * 196}\n" for i in range(29)))
+        out = self.ctx()
+        self.assertIn("H028", out)
+        self.assertNotIn("已截斷", out)
 
     def test_unclosed_comment_does_not_swallow_rest(self):
         (self.mem / "handoff.md").write_text("a_line\n<!-- x\n\nb_line\nc_line\n")

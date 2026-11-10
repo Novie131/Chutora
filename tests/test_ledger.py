@@ -102,6 +102,13 @@ class LedgerCollectTest(unittest.TestCase):
         self.assertEqual(a["worker"], {"n": 4, "done": 2, "failed": 1, "decision": 1, "unmarked": 0, "verified": 2})
         self.assertEqual(a["Explore"], {"n": 1, "done": 0, "failed": 0, "decision": 0, "unmarked": 1, "verified": 0})
 
+    def test_internal_agents_are_not_delegations(self):
+        # 新紀錄記成 internal_agent；舊紀錄（沒有 agent_type 時記成 agent=subagent）也不算派工
+        self.write(SAMPLE + [rec("delegation_result", agent="subagent", summary="好，先改語言預設"),
+                             rec("internal_agent", agent="internal", summary="回顧")])
+        a = self.collect()["agents"]
+        self.assertEqual(sorted(a), ["Explore", "worker"])
+
     def test_window(self):
         self.write(SAMPLE)
         self.assertEqual(self.collect(days=60)["sessions"], 3)

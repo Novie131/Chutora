@@ -8,7 +8,8 @@
   ts        時間（ISO 8601）
   session   session id
   agent     main（主對話）或子 agent 類型（例如 worker、Explore）
-  signal    tool_ok、tool_fail、repeat_error、delegation_result、user_correction、user_choice、user_prompt、
+  signal    tool_ok、tool_fail、repeat_error、delegation_result、internal_agent（SubagentStop 沒有 agent_type）、
+            user_correction、user_choice、user_prompt、
             guard_ask／guard_deny（由 guard.py 呼叫 append() 寫入：被守門攔下的呼叫不會有 PostToolUse）、
             trimmed（trim.py／mcptrim.py 實際瘦身時寫入：工具、原長度 orig_chars、省下 saved_chars）、
             reread（dedup.py 判定重讀時寫入：專案內的相對路徑或專案外路徑的雜湊、第幾次 n、省下 saved_chars）
@@ -258,8 +259,9 @@ def build(data, ddir, root):
         return rec
     if ev == "SubagentStop":
         msg = data.get("last_assistant_message") or ""
-        return dict(base, signal="delegation_result", agent=agent_of(data) if data.get("agent_type") else "subagent",
-                    summary=short(msg, 200), chars=len(msg) if isinstance(msg, str) else 0)
+        # 沒有 agent_type 的是 Claude Code 內部的分支 agent（下一句提示建議、離開時的回顧），不是使用者派的工
+        sig, who = ("delegation_result", agent_of(data)) if data.get("agent_type") else ("internal_agent", "internal")
+        return dict(base, signal=sig, agent=who, summary=short(msg, 200), chars=len(msg) if isinstance(msg, str) else 0)
     if ev == "UserPromptSubmit":
         p = data.get("prompt") or ""
         if not isinstance(p, str):
