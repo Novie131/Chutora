@@ -26,7 +26,8 @@ class HubTest(unittest.TestCase):
 
     def run_hub(self, *args, lang="zh", **kw):
         env = {k: v for k, v in os.environ.items() if k not in ("LC_ALL", "LC_MESSAGES", "LANG", "LOOP_GUARD_REPEAT",
-                                                                  "CHUTORA_OBSERVE_PRIVACY", "CLAUDE_CODE_ENTRYPOINT")}
+                                                                  "CHUTORA_OBSERVE_PRIVACY", "CLAUDE_CODE_ENTRYPOINT",
+                                                                  "CLAUDE_CODE_PLUGIN_DIRS")}
         env.update({"HOME": str(self.home), "CLAUDE_PROJECT_DIR": str(self.proj),
                     "CLAUDE_PLUGIN_DATA": str(self.data), "CHUTORA_LANG": lang})
         env.update(kw)
@@ -96,6 +97,35 @@ class HubTest(unittest.TestCase):
         self.assertIn("[FIX] old smart-agent-route", r.stdout)
         self.assertIn("[FIX] hooks: the plugin is installed but disabled", r.stdout)
         self.assertIn("[OK] autoCompactWindow: 153000", r.stdout)
+
+    def test_doctor_dead_plugin_dirs(self):
+        alive = self.tmp / "alive-mod"
+        alive.mkdir()
+        dead = self.tmp / "gone" / "agent-board"
+        (self.home / ".claude" / "settings.json").write_text(json.dumps(
+            {"env": {"CLAUDE_CODE_PLUGIN_DIRS": f"{alive}:{dead}"}}))
+        r = self.run_hub("doctor")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("[要修] CLAUDE_CODE_PLUGIN_DIRS：指到不存在的資料夾：", r.stdout)
+        self.assertIn(f"{dead}（settings.json env）", r.stdout)
+        self.assertNotIn(str(alive) + "（", r.stdout)
+        # 只在目前環境變數裡的也抓；同一路徑兩邊都有時各列一次來源
+        (self.home / ".claude" / "settings.json").write_text("{}")
+        r = self.run_hub("doctor", lang="en", CLAUDE_CODE_PLUGIN_DIRS=str(dead))
+        self.assertIn(f"{dead} (current environment)", r.stdout)
+        self.assertEqual(r.returncode, 1)
+
+    def test_doctor_plugin_dirs_ok_or_unset(self):
+        alive = self.tmp / "alive-mod"
+        alive.mkdir()
+        (self.home / ".claude" / "settings.json").write_text(json.dumps(
+            {"env": {"CLAUDE_CODE_PLUGIN_DIRS": str(alive)}}))
+        r = self.run_hub("doctor")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertNotIn("CLAUDE_CODE_PLUGIN_DIRS", r.stdout)
+        # Cowork 不檢查（沒有 mod 層）
+        r = self.run_hub("doctor", CLAUDE_CODE_ENTRYPOINT="remote_cowork", CLAUDE_CODE_PLUGIN_DIRS="/nope/x")
+        self.assertNotIn("CLAUDE_CODE_PLUGIN_DIRS", r.stdout)
 
     def test_doctor_is_read_only(self):
         before = sorted(str(p) for p in self.home.rglob("*"))

@@ -540,6 +540,24 @@ def doctor():
         else:
             add(OK, T("舊版 smart-agent-route", "old smart-agent-route"), T("沒有殘留", "nothing left over"))
 
+        # CLAUDE_CODE_PLUGIN_DIRS（install.sh --with-agent-board 等寫進 settings.json 的 env）指到不存在的路徑：
+        # 平台只會列出 Path not found，mod 實際沒載入。settings.json 的值下次開對話生效，環境變數是現在生效的
+        dirs_src = [((s.get("env") or {}).get("CLAUDE_CODE_PLUGIN_DIRS"), "settings.json env"),
+                    (os.environ.get("CLAUDE_CODE_PLUGIN_DIRS"), T("目前環境變數", "current environment"))]
+        dead = []
+        for val, src in dirs_src:
+            if not isinstance(val, str):
+                continue
+            for d in (x.strip() for x in val.split(os.pathsep)):
+                if d and not os.path.isdir(os.path.expanduser(d)):
+                    item = d.replace(HOME, "~") + T(f"（{src}）", f" ({src})")
+                    if item not in dead:
+                        dead.append(item)
+        if dead:
+            add(FIX, "CLAUDE_CODE_PLUGIN_DIRS", T("指到不存在的資料夾：", "points to missing folders: ") + ", ".join(dead),
+                T("從 ~/.claude/settings.json 的 env.CLAUDE_CODE_PLUGIN_DIRS 刪掉這些路徑（改前先備份）；只出現在目前環境變數的，重開 Claude Code 後再跑一次健檢",
+                  "Remove these paths from env.CLAUDE_CODE_PLUGIN_DIRS in ~/.claude/settings.json (back it up first); if only the current environment has them, restart Claude Code and run the check again"))
+
     gi = guard_info()
     if gi is None:
         add(OPT, T("危險守門", "danger guard"), T("找不到 guard.py", "guard.py not found"))
