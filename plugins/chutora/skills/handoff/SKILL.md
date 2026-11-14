@@ -10,6 +10,7 @@ description: 寫交接筆記 handoff.md;context 過長、告一段落、「交�
 
 依序,用第一個成立的:
 
+0. Cowork(`CLAUDE_CODE_ENTRYPOINT` 以 `remote_cowork` 開頭)→ 寫到使用者已連接資料夾的 `claude-memory/handoff.md`(用 device_bash 原地寫)。沒有連接含 `claude-memory/` 的資料夾,就請使用者用「Add folder」連接,不要寫到雲端(會隨容器消失)
 1. 專案目錄有 `claude-memory/` → `claude-memory/handoff.md`(新 session 開始時 plugin 會自動帶入它)
 2. 有 auto memory 目錄(系統提示裡會寫明位置)→ 該目錄的 `handoff.md`,並確認該目錄的 `MEMORY.md` 有一行指向它:`- [交接筆記](handoff.md) — 新對話先讀:目前進度與下一步`
 3. 兩者都沒有 → 告訴使用者筆記無處保存,建議建立 `claude-memory/`,不要自行選位置

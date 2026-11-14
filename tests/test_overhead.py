@@ -37,8 +37,8 @@ class OverheadBudgetTest(unittest.TestCase):
     def test_trigger_keywords_kept(self):
         def desc(rel):
             return usage._frontmatter_text(str(ROOT / rel))
-        hub = desc("skills/chutora-hub/SKILL.md")
-        for k in ("/chutora", "狀態", "doctor", "模式", "語言"):
+        hub = desc("skills/chutora/SKILL.md")
+        for k in ("Chutora", "狀態", "doctor", "模式", "語言"):
             self.assertIn(k, hub)
         self.assertIn("明確要求", desc("agents/harvester.md"))
         self.assertIn("worker 失敗後", desc("agents/worker-hard.md"))

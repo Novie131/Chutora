@@ -62,6 +62,31 @@ def namespaced():
     return install_kind() in ("plugin", "repo")
 
 
+def is_cowork():
+    """Cowork（雲端容器，每個 task 都是新環境）：CLAUDE_CODE_ENTRYPOINT 以 remote_cowork 開頭。"""
+    return os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("remote_cowork")
+
+
+def hub(sub=""):
+    """給使用者看的 hub 指令名稱：外掛／repo（Cowork 除外）/chutora:chutora、其餘（Cowork、install.sh）/chutora。"""
+    base = "/chutora:chutora" if (namespaced() and not is_cowork()) else "/chutora"
+    return f"{base} {sub}".rstrip()
+
+
+def task_only(desc, lng):
+    """Cowork 選單的「只在這個 task 有效」註記；描述已以右括號結尾時併進最後一組括號，避免連續兩組括號。"""
+    zh = lng == "zh"
+    if zh and desc.endswith("）"):
+        return desc[:-1] + "；只在這個 task 有效）"
+    if not zh and desc.endswith(")"):
+        return desc[:-1] + "; this task only)"
+    return desc + ("（只在這個 task 有效）" if zh else " (this task only)")
+
+
+def cowork_note():
+    return T("這個 task 接下來照新設定；開新 task 會回到預設。", "The rest of this task follows the new setting; a new task goes back to the default.")
+
+
 def version():
     pj = os.path.join(HERE, "..", "..", ".claude-plugin", "plugin.json")
     try:
@@ -164,7 +189,7 @@ def trim_state():
     if os.environ.get("CHUTORA_TRIM", "").strip() == "0":
         on, why = False, "CHUTORA_TRIM=0"
     elif read_text(os.path.join(CONF, "trim")).strip().lower() == "off":
-        on, why = False, "/chutora trim off"
+        on, why = False, hub("trim off")
     chars = 0
     try:
         with open(os.path.join(CONF, "trim-stats.json")) as f:
@@ -192,7 +217,7 @@ def toggle_state(name):
     if os.environ.get(env, "").strip() == "0":
         return False, f"{env}=0"
     if read_text(os.path.join(CONF, fname)).strip().lower() == "off":
-        return False, f"/chutora {name} off"
+        return False, hub(f"{name} off")
     return True, ""
 
 
@@ -277,7 +302,7 @@ def observe_privacy():
     if v in ("strict", "normal"):
         return v, "CHUTORA_OBSERVE_PRIVACY=" + v
     if read_text(os.path.join(CONF, "observe-privacy")).lower() == "strict":
-        return "strict", "/chutora observe privacy strict"
+        return "strict", hub("observe privacy strict")
     return "normal", ""
 
 
@@ -299,6 +324,9 @@ def status():
     mode = get_mode()
     zh_m, en_m = MODE_NAMES[mode]
     print(T("Chutora 狀態", "Chutora status"))
+    if is_cowork():
+        print(T("Cowork：每個 task 從新環境開始，這裡切的設定只到這個 task 結束；右側駕駛艙面板會顯示目前狀態。",
+                "Cowork: every task starts from a fresh environment, so settings changed here last only until this task ends; the cockpit panel on the right shows the current state."))
     print(T(f"- 版本：{version()}（{install_kind()}）", f"- Version: {version()} ({install_kind()})"))
     print(T(f"- 模式：{zh_m}（{mode}）", f"- Mode: {en_m}"))
     print(T("- 語言：中文", "- Language: English"))
@@ -336,8 +364,8 @@ def status():
         print(T(f"- {zh_n}：{'開啟' if on2 else '關閉（' + why2 + '）'}{extra}", f"- {en_n}: {'on' if on2 else 'off (' + why2 + ')'}{extra}"))
     on3, why3 = toggle_state("ask")
     n = ASK_MAX[mode]
-    print(T(f"- 反問：{'開啟' if on3 else '關閉（' + why3 + '）'}（大任務且模糊、或你說不確定時先問，最多 {n} 題；/chutora ask 可強制先問）",
-            f"- Clarify: {'on' if on3 else 'off (' + why3 + ')'} (asks first, up to {n} questions, on big vague tasks or when you're unsure; /chutora ask forces it)"))
+    print(T(f"- 反問：{'開啟' if on3 else '關閉（' + why3 + '）'}（大任務且模糊、或你說不確定時先問，最多 {n} 題；{hub('ask')} 可強制先問）",
+            f"- Clarify: {'on' if on3 else 'off (' + why3 + ')'} (asks first, up to {n} questions, on big vague tasks or when you're unsure; {hub('ask')} forces it)"))
     ex = mcp_excludes()
     text_on = os.environ.get("CHUTORA_MCP_TRIM_TEXT", "").strip() == "1" or read_text(os.path.join(CONF, "mcp-trim-text")).lower() == "on"
     print(T(f"  MCP 瘦身只處理 JSON 長陣列與重複項；純文字／Markdown {'也會瘦身（mcp-trim text on）' if text_on else '不動'}；"
@@ -368,28 +396,48 @@ def status():
     if di:
         dx = T(f"；待確認 {di['pending']} 個、決策 {di['decisions']} 筆", f"; {di['pending']} to confirm, {di['decisions']} decisions") + (
             f"、Brier {di['brier']}" if di.get("brier") is not None else "")
-    print(T(f"- 決策引擎（實驗中）：{'開啟' if on6 else '關閉（' + why6 + '）'}（你說過「這類以後可以自動」且可復原時，先建復原點再自動做並通知；/chutora changes 查看）{dx}",
-            f"- Decision engine (experimental): {'on' if on6 else 'off (' + why6 + ')'} (when you said a kind may be automatic and it is recoverable, it saves a restore point, does it and tells you; see /chutora changes){dx}"))
+    print(T(f"- 決策引擎（實驗中）：{'開啟' if on6 else '關閉（' + why6 + '）'}（你說過「這類以後可以自動」且可復原時，先建復原點再自動做並通知；{hub('changes')} 查看）{dx}",
+            f"- Decision engine (experimental): {'on' if on6 else 'off (' + why6 + ')'} (when you said a kind may be automatic and it is recoverable, it saves a restore point, does it and tells you; see {hub('changes')}){dx}"))
     print()
     print(T("可以做的事（直接回覆編號或名稱）：", "What you can do (reply with a number or name):"))
-    items = [
-        ("/chutora ask", "先把需求問清楚再動手（最多 3–5 題選擇題）", "clarify the task first (3–5 multiple-choice questions)"),
-        (cmd("handoff"), "寫交接筆記，之後可以放心 /clear", "write a handoff note so you can /clear safely"),
-        (cmd("usage-stats"), "看用量與估計金額報表", "usage and estimated cost report"),
-        ("/chutora doctor", "安裝健檢，壞了告訴你怎麼修", "install check, with fixes"),
-        ("/chutora mode economy|balanced|quality", "切換模式：省錢／平衡／品質", "switch mode: economy / balanced / quality"),
-        ("/chutora lang zh|en|auto", "切換提醒訊息語言", "switch the language of messages"),
-        (cmd("harness-tune"), "讓某類任務越做越順", "make a recurring kind of task go smoother"),
-        (cmd("toolprune"), "找出沒用到的工具來省 token", "find unused tools to save tokens"),
-        (cmd("route-setup"), "完整設定：狀態列、自動壓縮、記憶庫", "full setup: status line, auto-compact, memory"),
-        ("/chutora trim on|off", "噪音輸出瘦身開關（原文存在 ~/.claude/chutora/raw/）", "turn noisy-output trimming on/off (originals kept in ~/.claude/chutora/raw/)"),
-        ("/chutora dedup on|off", "讀檔去重開關（同一段對話重讀沒變的檔案不再重送）", "turn read dedup on/off (unchanged re-reads aren't sent again)"),
-        ("/chutora mcp-trim on|off", "MCP 輸出瘦身開關（只瘦 JSON 長陣列與重複項）", "turn MCP output trimming on/off (long JSON lists and repeats only)"),
-        ("/chutora mcp-trim exclude|include <server>", "某個 MCP server 完全不瘦身／恢復", "never trim one MCP server / undo"),
-        ("/chutora guard on|off|rules", "危險守門開關與規則清單（實驗中）", "danger guard switch and rule list (experimental)"),
-        ("/chutora observe on|off", "觀察紀錄開關（實驗中）", "observation log switch (experimental)"),
-        ("/chutora observe privacy strict|normal", "觀察紀錄隱私：strict 時你的糾正與選擇只記長度", "observation privacy: strict keeps only the length of your corrections and choices"),
-    ]
+    if is_cowork():
+        tk_zh = lambda d: task_only(d, "zh")  # noqa: E731
+        tk_en = lambda d: task_only(d, "en")  # noqa: E731
+        items = [
+            (hub("ask"), "先把需求問清楚再動手（最多 3–5 題選擇題）", "clarify the task first (3–5 multiple-choice questions)"),
+            (T("直接說「交接一下」", "just say “hand off”"), "寫交接筆記，之後可以放心 /clear", "write a handoff note so you can /clear safely"),
+            (T("直接說「看用量統計」", "just say “show usage stats”"), "看用量與估計金額報表", "usage and estimated cost report"),
+            (hub("doctor"), "安裝健檢，壞了告訴你怎麼修", "install check, with fixes"),
+            (hub("mode economy|balanced|quality"), tk_zh("切換模式：省錢／平衡／品質"), tk_en("switch mode: economy / balanced / quality")),
+            (hub("lang zh|en|auto"), tk_zh("切換提醒訊息語言"), tk_en("switch the language of messages")),
+            (T("直接說「調整 harness」", "just say “tune the harness”"), "讓某類任務越做越順", "make a recurring kind of task go smoother"),
+            (hub("trim on|off"), tk_zh("噪音輸出瘦身開關"), tk_en("turn noisy-output trimming on/off")),
+            (hub("dedup on|off"), tk_zh("讀檔去重開關（同一段對話重讀沒變的檔案不再重送）"), tk_en("turn read dedup on/off (unchanged re-reads aren't sent again)")),
+            (hub("mcp-trim on|off"), tk_zh("MCP 輸出瘦身開關（只瘦 JSON 長陣列與重複項）"), tk_en("turn MCP output trimming on/off (long JSON lists and repeats only)")),
+            (hub("mcp-trim exclude|include <server>"), tk_zh("某個 MCP server 完全不瘦身／恢復"), tk_en("never trim one MCP server / undo")),
+            (hub("guard on|off|rules"), tk_zh("危險守門開關與規則清單（實驗中）"), tk_en("danger guard switch and rule list (experimental)")),
+            (hub("observe on|off"), tk_zh("觀察紀錄開關（實驗中）"), tk_en("observation log switch (experimental)")),
+            (hub("observe privacy strict|normal"), tk_zh("觀察紀錄隱私：strict 時你的糾正與選擇只記長度"), tk_en("observation privacy: strict keeps only the length of your corrections and choices")),
+        ]
+    else:
+        items = [
+            (hub("ask"), "先把需求問清楚再動手（最多 3–5 題選擇題）", "clarify the task first (3–5 multiple-choice questions)"),
+            (cmd("handoff"), "寫交接筆記，之後可以放心 /clear", "write a handoff note so you can /clear safely"),
+            (cmd("usage-stats"), "看用量與估計金額報表", "usage and estimated cost report"),
+            (hub("doctor"), "安裝健檢，壞了告訴你怎麼修", "install check, with fixes"),
+            (hub("mode economy|balanced|quality"), "切換模式：省錢／平衡／品質", "switch mode: economy / balanced / quality"),
+            (hub("lang zh|en|auto"), "切換提醒訊息語言", "switch the language of messages"),
+            (cmd("harness-tune"), "讓某類任務越做越順", "make a recurring kind of task go smoother"),
+            (cmd("toolprune"), "找出沒用到的工具來省 token", "find unused tools to save tokens"),
+            (cmd("route-setup"), "完整設定：狀態列、自動壓縮、記憶庫", "full setup: status line, auto-compact, memory"),
+            (hub("trim on|off"), "噪音輸出瘦身開關（原文存在 ~/.claude/chutora/raw/）", "turn noisy-output trimming on/off (originals kept in ~/.claude/chutora/raw/)"),
+            (hub("dedup on|off"), "讀檔去重開關（同一段對話重讀沒變的檔案不再重送）", "turn read dedup on/off (unchanged re-reads aren't sent again)"),
+            (hub("mcp-trim on|off"), "MCP 輸出瘦身開關（只瘦 JSON 長陣列與重複項）", "turn MCP output trimming on/off (long JSON lists and repeats only)"),
+            (hub("mcp-trim exclude|include <server>"), "某個 MCP server 完全不瘦身／恢復", "never trim one MCP server / undo"),
+            (hub("guard on|off|rules"), "危險守門開關與規則清單（實驗中）", "danger guard switch and rule list (experimental)"),
+            (hub("observe on|off"), "觀察紀錄開關（實驗中）", "observation log switch (experimental)"),
+            (hub("observe privacy strict|normal"), "觀察紀錄隱私：strict 時你的糾正與選擇只記長度", "observation privacy: strict keeps only the length of your corrections and choices"),
+        ]
     for i, (c, zh, en) in enumerate(items, 1):
         print(f"{i}. {c} — {T(zh, en)}")
 
@@ -409,7 +457,9 @@ def doctor():
     s = settings()
     kind = install_kind()
     hooks_json = json.dumps(s.get("hooks") or {})
-    if namespaced():
+    if is_cowork():
+        add(OK, "hooks", T("由 plugin 自動註冊", "registered by the plugin"))
+    elif namespaced():
         enabled = s.get("enabledPlugins") or {}
         off = [k for k, val in enabled.items() if k.startswith("chutora@") and val is False]
         if off:
@@ -437,47 +487,58 @@ def doctor():
         add(OK if days < 7 else OPT, T("hook 觸發紀錄", "hook activity"),
             T(f"{days:.0f} 天前有紀錄", f"last recorded {days:.0f} day(s) ago"),
             "" if days < 7 else T("最近沒有紀錄；確認 hooks 有啟用", "Nothing recent; check that the hooks are enabled"))
+    elif is_cowork():
+        add(OK, T("hook 觸發紀錄", "hook activity"),
+            T("這個 task 剛開始還沒有紀錄（Cowork 每個 task 從新環境開始，屬正常）",
+              "no record yet in this task (Cowork starts every task from a fresh environment, which is normal)"))
     else:
         add(OPT, T("hook 觸發紀錄", "hook activity"), T("還沒有紀錄", "no record yet"),
             T("用一陣子後再跑一次健檢；一直沒有紀錄代表 hooks 沒在跑", "Check again after some use; no record at all means the hooks aren't running"))
 
     sl = json.dumps(s.get("statusLine") or "")
-    if "statusline.py" in sl:
-        add(OK, T("狀態列", "status line"), T("已設定", "configured"))
-    else:
-        add(OPT, T("狀態列", "status line"), T("未設定（選用）", "not set (optional)"), T(f"執行 {cmd('route-setup')}", f"Run {cmd('route-setup')}"))
+    if not is_cowork():
+        if "statusline.py" in sl:
+            add(OK, T("狀態列", "status line"), T("已設定", "configured"))
+        else:
+            add(OPT, T("狀態列", "status line"), T("未設定（選用）", "not set (optional)"), T(f"執行 {cmd('route-setup')}", f"Run {cmd('route-setup')}"))
 
-    w = s.get("autoCompactWindow")
-    if isinstance(w, int) and not isinstance(w, bool):
-        add(OK, "autoCompactWindow", str(w))
-    else:
-        add(OPT, "autoCompactWindow", T("未設定（選用）", "not set (optional)"), T(f"執行 {cmd('route-setup')}", f"Run {cmd('route-setup')}"))
+        w = s.get("autoCompactWindow")
+        if isinstance(w, int) and not isinstance(w, bool):
+            add(OK, "autoCompactWindow", str(w))
+        else:
+            add(OPT, "autoCompactWindow", T("未設定（選用）", "not set (optional)"), T(f"執行 {cmd('route-setup')}", f"Run {cmd('route-setup')}"))
 
-    mem = os.path.join(project_dir(), "claude-memory")
-    add(OK if os.path.isdir(mem) else OPT, "claude-memory",
-        mem if os.path.isdir(mem) else T("這個專案沒有（選用，會退回 auto memory）", "none in this project (optional; falls back to auto memory)"),
-        "" if os.path.isdir(mem) else T(f"執行 {cmd('route-setup')}", f"Run {cmd('route-setup')}"))
-
-    ex = os.path.join(CLAUDE, "agents", "Explore.md")
-    ex_text = read_text(ex)
-    if re.search(r"^model:\s*haiku", ex_text, re.M):
-        add(OK, "Haiku Explore", T("已安裝", "installed"))
+    if is_cowork():
+        add(OPT, "claude-memory",
+            T("需要 Claude 確認：Cowork 的記憶放在已連接的資料夾；請 Claude 用 device_list_dir 確認有沒有連接含 claude-memory/ 的資料夾",
+              "Claude needs to check: Cowork keeps memory in the connected folder; ask Claude to use device_list_dir to see whether a folder containing claude-memory/ is connected"))
     else:
-        add(OPT, "Haiku Explore", T("未安裝（選用，內建 Explore 會跟著跑 Opus）", "not installed (optional; the built-in Explore runs on Opus)"),
-            T(f"執行 {cmd('route-setup')}", f"Run {cmd('route-setup')}"))
+        mem = os.path.join(project_dir(), "claude-memory")
+        add(OK if os.path.isdir(mem) else OPT, "claude-memory",
+            mem if os.path.isdir(mem) else T("這個專案沒有（選用，會退回 auto memory）", "none in this project (optional; falls back to auto memory)"),
+            "" if os.path.isdir(mem) else T(f"執行 {cmd('route-setup')}", f"Run {cmd('route-setup')}"))
 
-    legacy = [p for p in (os.path.join(CLAUDE, ".smart-agent-route-installed"), os.path.join(CLAUDE, "hooks", "smart-agent-route"),
-                          os.path.join(CLAUDE, "smart-agent-route")) if os.path.exists(p)]
-    if "smart-agent-route" in hooks_json or "smart-agent-route" in sl:
-        legacy.append("settings.json")
-    if any(k.startswith("smart-agent-route@") for k in (s.get("enabledPlugins") or {})):
-        legacy.append("enabledPlugins: smart-agent-route")
-    if legacy:
-        add(FIX, T("舊版 smart-agent-route", "old smart-agent-route"), ", ".join(p.replace(HOME, "~") for p in legacy),
-            T("照 docs/部署安裝.md「從 smart-agent-route 升級」移除舊版；settings.json 的路徑改成 chutora",
-              "Remove the old version as described in docs (upgrading from smart-agent-route); point settings.json paths to chutora"))
-    else:
-        add(OK, T("舊版 smart-agent-route", "old smart-agent-route"), T("沒有殘留", "nothing left over"))
+    if not is_cowork():
+        ex = os.path.join(CLAUDE, "agents", "Explore.md")
+        ex_text = read_text(ex)
+        if re.search(r"^model:\s*haiku", ex_text, re.M):
+            add(OK, "Haiku Explore", T("已安裝", "installed"))
+        else:
+            add(OPT, "Haiku Explore", T("未安裝（選用，內建 Explore 會跟著跑 Opus）", "not installed (optional; the built-in Explore runs on Opus)"),
+                T(f"執行 {cmd('route-setup')}", f"Run {cmd('route-setup')}"))
+
+        legacy = [p for p in (os.path.join(CLAUDE, ".smart-agent-route-installed"), os.path.join(CLAUDE, "hooks", "smart-agent-route"),
+                              os.path.join(CLAUDE, "smart-agent-route")) if os.path.exists(p)]
+        if "smart-agent-route" in hooks_json or "smart-agent-route" in sl:
+            legacy.append("settings.json")
+        if any(k.startswith("smart-agent-route@") for k in (s.get("enabledPlugins") or {})):
+            legacy.append("enabledPlugins: smart-agent-route")
+        if legacy:
+            add(FIX, T("舊版 smart-agent-route", "old smart-agent-route"), ", ".join(p.replace(HOME, "~") for p in legacy),
+                T("照 docs/部署安裝.md「從 smart-agent-route 升級」移除舊版；settings.json 的路徑改成 chutora",
+                  "Remove the old version as described in docs (upgrading from smart-agent-route); point settings.json paths to chutora"))
+        else:
+            add(OK, T("舊版 smart-agent-route", "old smart-agent-route"), T("沒有殘留", "nothing left over"))
 
     gi = guard_info()
     if gi is None:
@@ -494,7 +555,7 @@ def doctor():
             add(OK if on_g else OPT, T("危險守門", "danger guard"),
                 (T("開啟", "on") if on_g else T(f"關閉（{why_g}）", f"off ({why_g})")) +
                 T(f"，你的規則 {gi[2]} 條", f", {gi[2]} rule(s) of yours"),
-                "" if on_g else T("/chutora guard on 重新開啟", "Turn it back on with /chutora guard on"))
+                "" if on_g else T(f"{hub('guard on')} 重新開啟", f"Turn it back on with {hub('guard on')}"))
     oi = observe_info()
     if oi:
         d = os.path.dirname(oi[0])
@@ -561,8 +622,11 @@ def mode(arg):
         print(T(f"不認得的模式：{arg}。可選 economy、balanced、quality。", f"Unknown mode: {arg}. Choices: economy, balanced, quality."))
         return 2
     write_conf("mode", m)
-    print(T(f"已切換到「{MODE_NAMES[m][0]}」模式（寫入 ~/.claude/chutora/mode）。新對話開始時生效；改回預設：/chutora mode balanced。",
-            f"Switched to {m} mode (saved to ~/.claude/chutora/mode). Takes effect when a new conversation starts; back to default: /chutora mode balanced."))
+    if is_cowork():
+        print(T(f"已切換到「{MODE_NAMES[m][0]}」模式。", f"Switched to {m} mode.") + T("", " ") + cowork_note())
+        return 0
+    print(T(f"已切換到「{MODE_NAMES[m][0]}」模式（寫入 ~/.claude/chutora/mode）。新對話開始時生效；改回預設：{hub('mode balanced')}。",
+            f"Switched to {m} mode (saved to ~/.claude/chutora/mode). Takes effect when a new conversation starts; back to default: {hub('mode balanced')}."))
     return 0
 
 
@@ -577,6 +641,9 @@ def set_lang(arg):
         return 2
     write_conf("lang", None if a == "auto" else a)
     L = _lang()
+    if is_cowork():
+        print(T("已設定語言。", "Language set.") + T("", " ") + cowork_note())
+        return 0
     print(T("已設定：提醒訊息用中文（寫入 ~/.claude/chutora/lang）。", "Done: messages will be in English (saved to ~/.claude/chutora/lang).")
           if a != "auto" else T("已改回自動（依提示內容偵測，其次系統語言）。", "Back to auto (detected from your prompts, then the system locale)."))
     return 0
@@ -587,19 +654,25 @@ def trim(arg):
     if not a:
         on, why, chars, th = trim_state()
         state = T("開啟", "on") if on else T(f"關閉（{why}）", f"off ({why})")
-        print(T(f"噪音輸出瘦身：{state}。累計瘦身約 {chars // 4:,} token（估算）。可用 /chutora trim on|off 切換。",
-                f"Noisy-output trimming: {state}. About {chars // 4:,} tokens trimmed so far (estimate). Switch with /chutora trim on|off."))
+        print(T(f"噪音輸出瘦身：{state}。累計瘦身約 {chars // 4:,} token（估算）。可用 {hub('trim on|off')} 切換。",
+                f"Noisy-output trimming: {state}. About {chars // 4:,} tokens trimmed so far (estimate). Switch with {hub('trim on|off')}."))
         return 0
     if a in ("on", "開", "開啟"):
         write_conf("trim", None)
-        print(T("已開啟噪音輸出瘦身（下一次指令就生效）。", "Noisy-output trimming is on (takes effect on the next command)."))
+        if is_cowork():
+            print(T("已開啟噪音輸出瘦身。", "Noisy-output trimming is on.") + T("", " ") + cowork_note())
+        else:
+            print(T("已開啟噪音輸出瘦身（下一次指令就生效）。", "Noisy-output trimming is on (takes effect on the next command)."))
         if os.environ.get("CHUTORA_TRIM", "").strip() == "0":
             print(T("注意：環境變數 CHUTORA_TRIM=0 仍會讓它保持關閉。", "Note: the CHUTORA_TRIM=0 environment variable still keeps it off."))
         return 0
     if a in ("off", "關", "關閉"):
         write_conf("trim", "off")
-        print(T("已關閉噪音輸出瘦身（寫入 ~/.claude/chutora/trim）。之後指令輸出都會完整進到對話；改回：/chutora trim on。",
-                "Noisy-output trimming is off (saved to ~/.claude/chutora/trim). Command output now reaches the conversation in full; undo: /chutora trim on."))
+        if is_cowork():
+            print(T("已關閉噪音輸出瘦身。之後指令輸出都會完整進到對話。", "Noisy-output trimming is off. Command output now reaches the conversation in full.") + T("", " ") + cowork_note())
+            return 0
+        print(T(f"已關閉噪音輸出瘦身（寫入 ~/.claude/chutora/trim）。之後指令輸出都會完整進到對話；改回：{hub('trim on')}。",
+                f"Noisy-output trimming is off (saved to ~/.claude/chutora/trim). Command output now reaches the conversation in full; undo: {hub('trim on')}."))
         return 0
     print(T(f"不認得的設定：{arg}。可用 on、off。", f"Unknown value: {arg}. Use on or off."))
     return 2
@@ -611,18 +684,24 @@ def toggle(name, arg):
     if not a:
         on, why = toggle_state(name)
         state = T("開啟", "on") if on else T(f"關閉（{why}）", f"off ({why})")
-        print(T(f"{zh_n}：{state}。可用 /chutora {name} on|off 切換。", f"{en_n}: {state}. Switch with /chutora {name} on|off."))
+        print(T(f"{zh_n}：{state}。可用 {hub(f'{name} on|off')} 切換。", f"{en_n}: {state}. Switch with {hub(f'{name} on|off')}."))
         return 0
     if a in ("on", "開", "開啟"):
         write_conf(fname, None)
-        print(T(f"已開啟{zh_n}（馬上生效）。", f"{en_n} is on (takes effect right away)."))
+        if is_cowork():
+            print(T(f"已開啟{zh_n}。", f"{en_n} is on.") + T("", " ") + cowork_note())
+        else:
+            print(T(f"已開啟{zh_n}（馬上生效）。", f"{en_n} is on (takes effect right away)."))
         if os.environ.get(env, "").strip() == "0":
             print(T(f"注意：環境變數 {env}=0 仍會讓它保持關閉。", f"Note: the {env}=0 environment variable still keeps it off."))
         return 0
     if a in ("off", "關", "關閉"):
         write_conf(fname, "off")
-        print(T(f"已關閉{zh_n}（寫入 ~/.claude/chutora/{fname}）；改回：/chutora {name} on。",
-                f"{en_n} is off (saved to ~/.claude/chutora/{fname}); undo: /chutora {name} on."))
+        if is_cowork():
+            print(T(f"已關閉{zh_n}。", f"{en_n} is off.") + T("", " ") + cowork_note())
+            return 0
+        print(T(f"已關閉{zh_n}（寫入 ~/.claude/chutora/{fname}）；改回：{hub(f'{name} on')}。",
+                f"{en_n} is off (saved to ~/.claude/chutora/{fname}); undo: {hub(f'{name} on')}."))
         return 0
     print(T(f"不認得的設定：{arg}。可用 on、off。", f"Unknown value: {arg}. Use on or off."))
     return 2
@@ -654,16 +733,21 @@ def mcp_sub(action, arg):
         a = arg.lower()
         if a in ("on", "off"):
             write_conf("mcp-trim-text", "on" if a == "on" else None)
-            print(T("純文字／Markdown 的 MCP 輸出也會瘦身（寫入 ~/.claude/chutora/mcp-trim-text）；改回：/chutora mcp-trim text off。"
+            if is_cowork():
+                print(T("純文字／Markdown 的 MCP 輸出也會瘦身。" if a == "on" else "純文字／Markdown 的 MCP 輸出不再瘦身（預設）。",
+                        "Plain-text / Markdown MCP output will be trimmed too." if a == "on" else "Plain-text / Markdown MCP output is no longer trimmed (the default).")
+                      + T("", " ") + cowork_note())
+                return 0
+            print(T(f"純文字／Markdown 的 MCP 輸出也會瘦身（寫入 ~/.claude/chutora/mcp-trim-text）；改回：{hub('mcp-trim text off')}。"
                     if a == "on" else "純文字／Markdown 的 MCP 輸出不再瘦身（預設）。",
-                    "Plain-text / Markdown MCP output will be trimmed too (saved to ~/.claude/chutora/mcp-trim-text); undo: /chutora mcp-trim text off."
+                    f"Plain-text / Markdown MCP output will be trimmed too (saved to ~/.claude/chutora/mcp-trim-text); undo: {hub('mcp-trim text off')}."
                     if a == "on" else "Plain-text / Markdown MCP output is no longer trimmed (the default)."))
             return 0
-        print(T("用法：/chutora mcp-trim text on|off", "Usage: /chutora mcp-trim text on|off"))
+        print(T(f"用法：{hub('mcp-trim text on|off')}", f"Usage: {hub('mcp-trim text on|off')}"))
         return 2
     name = arg.strip()
     if not name or not re.match(r"^[\w.:-]+$", name):
-        print(T("用法：/chutora mcp-trim exclude|include <server 名稱或 mcp__ 前綴>", "Usage: /chutora mcp-trim exclude|include <server name or mcp__ prefix>"))
+        print(T(f"用法：{hub('mcp-trim exclude|include')} <server 名稱或 mcp__ 前綴>", f"Usage: {hub('mcp-trim exclude|include')} <server name or mcp__ prefix>"))
         return 2
     lines = read_text(path).splitlines()
     norm = lambda x: x.strip() if x.strip().startswith("mcp__") else f"mcp__{x.strip()}__"  # noqa: E731
@@ -684,6 +768,9 @@ def mcp_sub(action, arg):
         import shutil
         shutil.copy2(path, path + ".bak")
     write_conf("mcp-trim-exclude", "\n".join(lines) if lines else None)
+    if is_cowork():
+        print(T(f"已{'排除' if action == 'exclude' else '恢復'} {target}。", f"{'Excluded' if action == 'exclude' else 'Restored'} {target}.") + T("", " ") + cowork_note())
+        return 0
     print(T(f"已{'排除' if action == 'exclude' else '恢復'} {target}（寫入 ~/.claude/chutora/mcp-trim-exclude，舊檔備份為 .bak）。",
             f"{'Excluded' if action == 'exclude' else 'Restored'} {target} (saved to ~/.claude/chutora/mcp-trim-exclude; previous file kept as .bak)."))
     return 0
@@ -693,8 +780,8 @@ def observe_privacy_cmd(arg):
     a = (arg or "").strip().lower()
     if not a:
         pv, why = observe_privacy()
-        print(T(f"觀察紀錄隱私：{privacy_label(pv)}{'（' + why + '）' if why else ''}。可用 /chutora observe privacy strict|normal 切換。",
-                f"Observation privacy: {privacy_label(pv)}{' (' + why + ')' if why else ''}. Switch with /chutora observe privacy strict|normal."))
+        print(T(f"觀察紀錄隱私：{privacy_label(pv)}{'（' + why + '）' if why else ''}。可用 {hub('observe privacy strict|normal')} 切換。",
+                f"Observation privacy: {privacy_label(pv)}{' (' + why + ')' if why else ''}. Switch with {hub('observe privacy strict|normal')}."))
         return 0
     alias = {"嚴格": "strict", "一般": "normal", "on": "strict", "off": "normal"}
     a = alias.get(a, a)
@@ -702,9 +789,13 @@ def observe_privacy_cmd(arg):
         print(T(f"不認得的設定：{arg}。可用 strict、normal。", f"Unknown value: {arg}. Use strict or normal."))
         return 2
     write_conf("observe-privacy", "strict" if a == "strict" else None)
-    if a == "strict":
-        print(T("已切到嚴格隱私（寫入 ~/.claude/chutora/observe-privacy）：之後你的糾正與選擇只記長度，不存你打的字；改回：/chutora observe privacy normal。",
-                "Strict privacy is on (saved to ~/.claude/chutora/observe-privacy): from now on only the length of your corrections and choices is kept, none of your words; undo: /chutora observe privacy normal."))
+    if a == "strict" and is_cowork():
+        print(T("已切到嚴格隱私：之後你的糾正與選擇只記長度，不存你打的字。", "Strict privacy is on: from now on only the length of your corrections and choices is kept, none of your words.") + T("", " ") + cowork_note())
+    elif a == "normal" and is_cowork():
+        print(T("已改回一般隱私：糾正存前 160 字（已遮罩金鑰）。", "Back to normal privacy: corrections keep their first 160 characters (secrets masked).") + T("", " ") + cowork_note())
+    elif a == "strict":
+        print(T(f"已切到嚴格隱私（寫入 ~/.claude/chutora/observe-privacy）：之後你的糾正與選擇只記長度，不存你打的字；改回：{hub('observe privacy normal')}。",
+                f"Strict privacy is on (saved to ~/.claude/chutora/observe-privacy): from now on only the length of your corrections and choices is kept, none of your words; undo: {hub('observe privacy normal')}."))
     else:
         print(T("已改回一般隱私：糾正存前 160 字（已遮罩金鑰）。", "Back to normal privacy: corrections keep their first 160 characters (secrets masked)."))
     env = os.environ.get("CHUTORA_OBSERVE_PRIVACY", "").strip().lower()
@@ -737,7 +828,7 @@ def decide_cmd(sub, args):
     """決策引擎：changes（列出待確認）、ok <id|all> [auto|ask]、undo <id>、stats。"""
     d = hook_mod("decide")
     if not d:
-        print(T("找不到 decide.py（hooks 版本太舊？先跑 /chutora doctor）。", "decide.py not found (old hooks? run /chutora doctor)."))
+        print(T(f"找不到 decide.py（hooks 版本太舊？先跑 {hub('doctor')}）。", f"decide.py not found (old hooks? run {hub('doctor')})."))
         return 1
     if sub == "changes":
         n = int(args[0]) if args and args[0].isdigit() else 10
@@ -745,14 +836,14 @@ def decide_cmd(sub, args):
         return 0
     if sub == "ok":
         if not args:
-            print(T("用法：/chutora ok <id|all> [auto|ask]", "Usage: /chutora ok <id|all> [auto|ask]"))
+            print(T(f"用法：{hub('ok')} <id|all> [auto|ask]", f"Usage: {hub('ok')} <id|all> [auto|ask]"))
             return 2
         done, msgs = d.feedback(args[0], args[1] if len(args) > 1 else "", project_dir())
         print("\n".join(msgs))
         return 0 if done else 1
     if sub == "undo":
         if not args:
-            print(T("用法：/chutora undo <id>（id 見 /chutora changes）", "Usage: /chutora undo <id> (ids: /chutora changes)"))
+            print(T(f"用法：{hub('undo')} <id>（id 見 {hub('changes')}）", f"Usage: {hub('undo')} <id> (ids: {hub('changes')})"))
             return 2
         ok, msg = d.undo(args[0], project_dir())
         print(msg)
@@ -803,9 +894,13 @@ def main(argv):
     if sub in ("lang", "language", "語言"):
         return set_lang(rest)
     if sub in ("ledger", "損益表", "帳"):
+        if is_cowork():
+            print(T("Cowork 每個 task 都是新環境，累積不了過去幾天的資料；損益表請在 CLI 用。",
+                    "Every Cowork task is a fresh environment, so past days can't accumulate; use the ledger in the CLI."))
+            return 0
         led = hook_mod("ledger")
         if not led:
-            print(T("找不到 ledger.py（hooks 沒裝好？先跑 /chutora doctor）。", "ledger.py not found (hooks missing? run /chutora doctor)."))
+            print(T(f"找不到 ledger.py（hooks 沒裝好？先跑 {hub('doctor')}）。", f"ledger.py not found (hooks missing? run {hub('doctor')})."))
             return 1
         return led.main(argv[1:], L)
     print(T(f"不認得的指令：{sub}。可用：status、doctor、mode、trim、dedup、mcp-trim、ask、guard、observe、changes、ok、undo、decide、lang、ledger。",

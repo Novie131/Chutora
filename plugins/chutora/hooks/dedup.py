@@ -40,9 +40,10 @@ except Exception:  # pragma: no cover
     observe = None
 
 try:
-    from compact import lang
+    from compact import lang, hub
 except Exception:  # pragma: no cover
     lang = lambda: "en"  # noqa: E731
+    hub = lambda sub="": ("/chutora " + sub).rstrip()  # noqa: E731
 
 MIN_CHARS = 1500
 DEVICE_MIN_CHARS = 400
@@ -135,10 +136,10 @@ def stub(path, n, first_id):
         return (f"[Chutora dedup: {path} is unchanged and this is the same range you already read earlier in this "
                 f"conversation (read #{n}; first result: tool_use {first_id}). Refer to that earlier result instead of "
                 f"re-reading. If you no longer have it, read a different range or turn this off with CHUTORA_DEDUP=0 "
-                f"or /chutora dedup off.]")
+                f"or {hub()} dedup off.]")
     return (f"[Chutora 去重：{path} 沒有變更，而且跟這段對話先前讀過的範圍相同（第 {n} 次讀取；第一次的結果在 "
             f"tool_use {first_id}）。請直接參考那次的內容，不必重讀。如果那次的內容已經不在了，改讀不同範圍，"
-            f"或用 CHUTORA_DEDUP=0、/chutora dedup off 關閉。]")
+            f"或用 CHUTORA_DEDUP=0、{hub()} dedup off 關閉。]")
 
 
 def device_texts(resp):
@@ -161,9 +162,9 @@ def device_stub(n, when):
     if lang() == "en":
         return (f"[Chutora dedup: this read-only command already returned exactly the same output earlier in this "
                 f"conversation (last at {ts}, seen {n} times). Use the earlier result. If you no longer have it, run a "
-                f"different command (e.g. add head/grep), or turn this off with CHUTORA_DEDUP=0 or /chutora dedup off.]")
+                f"different command (e.g. add head/grep), or turn this off with CHUTORA_DEDUP=0 or {hub()} dedup off.]")
     return (f"[Chutora 去重：同一個只讀指令先前已回傳完全相同的內容（上次時間 {ts}，第 {n} 次）。請直接用前面的結果。"
-            f"如果那次的內容已經不在了，換個指令（例如加 head、grep），或用 CHUTORA_DEDUP=0、/chutora dedup off 關閉。]")
+            f"如果那次的內容已經不在了，換個指令（例如加 head、grep），或用 CHUTORA_DEDUP=0、{hub()} dedup off 關閉。]")
 
 
 def process_device(data):

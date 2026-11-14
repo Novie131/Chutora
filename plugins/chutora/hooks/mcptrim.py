@@ -30,9 +30,10 @@ from trim import classify, enabled as bash_trim_enabled, note as bash_note  # no
 DEVICE_SHELL = re.compile(r"^mcp__.+__device_bash$")
 
 try:
-    from compact import lang
+    from compact import lang, hub
 except Exception:  # pragma: no cover
     lang = lambda: "en"  # noqa: E731
+    hub = lambda sub="": ("/chutora " + sub).rstrip()  # noqa: E731
 
 # 各模式：(超過幾字元才處理, 陣列保留幾筆, 字串欄位最長幾字元)
 LIMITS = {
@@ -144,7 +145,7 @@ def note(path, details):
         if d.get("dropped"): parts.append(f"{d['dropped']} empty fields dropped")
         if d.get("lines"): parts.append(f"{d['lines']} lines omitted")
         return (f"[Chutora MCP trim: {', '.join(parts) or 'trimmed'}. Full original: {path} (read it with the Read tool "
-                f"if you need anything omitted). Turn off with CHUTORA_MCP_TRIM=0 or /chutora mcp-trim off.]")
+                f"if you need anything omitted). Turn off with CHUTORA_MCP_TRIM=0 or {hub()} mcp-trim off.]")
     parts = []
     if d.get("items"): parts.append(f"略過 {d['items']} 筆陣列項目")
     if d.get("merged"): parts.append(f"合併 {d['merged']} 筆重複項目")
@@ -152,7 +153,7 @@ def note(path, details):
     if d.get("dropped"): parts.append(f"拿掉 {d['dropped']} 個空欄位")
     if d.get("lines"): parts.append(f"略過 {d['lines']} 行")
     return (f"[Chutora MCP 瘦身：{'、'.join(parts) or '已瘦身'}。完整原文：{path}（需要被略過的內容時用 Read 讀取）。"
-            f"可用 CHUTORA_MCP_TRIM=0 或 /chutora mcp-trim off 關閉。]")
+            f"可用 CHUTORA_MCP_TRIM=0 或 {hub()} mcp-trim off 關閉。]")
 
 
 def text_slots(resp):

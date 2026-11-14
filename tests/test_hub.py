@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-HUB = ROOT / "plugins" / "chutora" / "skills" / "chutora-hub" / "chutora.py"
+HUB = ROOT / "plugins" / "chutora" / "skills" / "chutora" / "chutora.py"
 
 
 class HubTest(unittest.TestCase):
@@ -26,7 +26,7 @@ class HubTest(unittest.TestCase):
 
     def run_hub(self, *args, lang="zh", **kw):
         env = {k: v for k, v in os.environ.items() if k not in ("LC_ALL", "LC_MESSAGES", "LANG", "LOOP_GUARD_REPEAT",
-                                                                  "CHUTORA_OBSERVE_PRIVACY")}
+                                                                  "CHUTORA_OBSERVE_PRIVACY", "CLAUDE_CODE_ENTRYPOINT")}
         env.update({"HOME": str(self.home), "CLAUDE_PROJECT_DIR": str(self.proj),
                     "CLAUDE_PLUGIN_DATA": str(self.data), "CHUTORA_LANG": lang})
         env.update(kw)
@@ -41,8 +41,8 @@ class HubTest(unittest.TestCase):
         out = self.run_hub().stdout
         self.assertIn("Chutora 狀態", out)
         self.assertIn("模式：平衡", out)
-        self.assertIn("/chutora doctor", out)
-        self.assertIn("/chutora trim on|off", out)
+        self.assertIn("/chutora:chutora doctor", out)
+        self.assertIn("/chutora:chutora trim on|off", out)
         self.assertIn("噪音輸出瘦身：開啟", out)
 
     def test_status_menu_en(self):
@@ -128,12 +128,12 @@ class HubTest(unittest.TestCase):
         out = self.run_hub().stdout
         self.assertIn("危險守門（實驗中）：開啟", out)
         self.assertIn("觀察紀錄（實驗中）：開啟", out)
-        self.assertIn("/chutora guard on|off|rules", out)
+        self.assertIn("/chutora:chutora guard on|off|rules", out)
         self.assertEqual(self.run_hub("guard", "off").returncode, 0)
         self.assertEqual(self.conf("guard"), "off")
         self.assertEqual(self.run_hub("observe", "off").returncode, 0)
         out = self.run_hub().stdout
-        self.assertIn("危險守門（實驗中）：關閉（/chutora guard off）", out)
+        self.assertIn("危險守門（實驗中）：關閉（/chutora:chutora guard off）", out)
         self.assertIn("觀察紀錄（實驗中）：關閉", out)
         self.run_hub("guard", "on")
         self.assertIsNone(self.conf("guard"))
@@ -178,6 +178,93 @@ class HubTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("[要修] 危險守門", r.stdout)
         self.assertIn("([broken", r.stdout)
+
+
+class HubPlatformTest(HubTest):
+    """Cowork（CLAUDE_CODE_ENTRYPOINT=remote_cowork）依平台屏蔽；其他平台行為不變。"""
+    COWORK = {"CLAUDE_CODE_ENTRYPOINT": "remote_cowork"}
+
+    def test_cowork_menu_hides_cli_only_items(self):
+        out = self.run_hub(**self.COWORK).stdout
+        self.assertNotIn("route-setup", out)
+        self.assertNotIn("toolprune", out)
+        self.assertIn("只在這個 task 有效", out)
+        self.assertIn("/chutora doctor", out)
+        self.assertNotIn("/chutora-hub", out)
+        self.assertNotIn("/chutora:chutora", out)
+        self.assertIn("直接說「交接一下」", out)
+        self.assertIn("直接說「看用量統計」", out)
+        self.assertIn("直接說「調整 harness」", out)
+        self.assertNotIn("/chutora:", out)
+        self.assertIn("Cowork：每個 task 從新環境開始", out)
+
+    def test_task_only_tag_merges_into_trailing_parenthesis(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("chutora_hub_mod", HUB)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        self.assertEqual(m.task_only("開關（實驗中）", "zh"), "開關（實驗中；只在這個 task 有效）")
+        self.assertEqual(m.task_only("switch (experimental)", "en"), "switch (experimental; this task only)")
+        self.assertEqual(m.task_only("切換語言", "zh"), "切換語言（只在這個 task 有效）")
+        self.assertEqual(m.task_only("switch language", "en"), "switch language (this task only)")
+        for lang in ("zh", "en"):  # 整份選單不會出現連續兩組括號
+            out = self.run_hub(lang=lang, **self.COWORK).stdout
+            self.assertNotRegex(out, r"[）)]\s*[（(][^）)]*(?:只在這個 task 有效|this task only)")
+        out = self.run_hub(**self.COWORK).stdout
+        self.assertIn("危險守門開關與規則清單（實驗中；只在這個 task 有效）", out)
+
+    def test_cowork_menu_en(self):
+        out = self.run_hub(lang="en", **self.COWORK).stdout
+        self.assertIn("(this task only)", out)
+        self.assertIn("just say “hand off”", out)
+        self.assertNotIn("route-setup", out)
+
+    def test_cowork_entrypoint_prefix_only(self):
+        for ep in ("cli", "claude-vscode", "sdk-cli"):
+            out = self.run_hub(CLAUDE_CODE_ENTRYPOINT=ep).stdout
+            self.assertIn("route-setup", out, ep)
+            self.assertIn("toolprune", out, ep)
+            self.assertNotIn("只在這個 task 有效", out, ep)
+            self.assertIn("/chutora:chutora doctor", out, ep)
+
+    def test_cowork_toggle_messages(self):
+        for args in (("mode", "economy"), ("lang", "en"), ("trim", "off"), ("dedup", "off"), ("guard", "off"),
+                     ("observe", "privacy", "strict")):
+            out = self.run_hub(*args, **self.COWORK).stdout
+            self.assertIn("這個 task 接下來照新設定；開新 task 會回到預設", out, args)
+            self.assertNotIn("新對話開始時生效", out, args)
+
+    def test_cowork_doctor(self):
+        r = self.run_hub("doctor", **self.COWORK)
+        out = r.stdout
+        for bad in ("狀態列", "autoCompactWindow", "Haiku Explore", "route-setup", "smart-agent-route", "status line"):
+            self.assertNotIn(bad, out)
+        self.assertIn("這個 task 剛開始還沒有紀錄", out)
+        self.assertIn("device_list_dir", out)
+        self.assertIn("需要 Claude 確認", out)
+        self.assertEqual(r.returncode, 0, out)
+
+    def test_cowork_ledger(self):
+        r = self.run_hub("ledger", **self.COWORK)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("損益表請在 CLI 用", r.stdout)
+
+    def test_cli_doctor_still_checks_statusline(self):
+        out = self.run_hub("doctor", CLAUDE_CODE_ENTRYPOINT="cli").stdout
+        for want in ("狀態列", "autoCompactWindow", "Haiku Explore", "route-setup"):
+            self.assertIn(want, out)
+
+    def test_install_sh_copy_uses_plain_name(self):
+        import shutil
+        dst = self.home / ".claude" / "skills" / "chutora"
+        dst.mkdir(parents=True)
+        shutil.copy(HUB, dst / "chutora.py")
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_ENTRYPOINT"}
+        env.update({"HOME": str(self.home), "CLAUDE_PROJECT_DIR": str(self.proj), "CHUTORA_LANG": "zh"})
+        out = subprocess.run([sys.executable, str(dst / "chutora.py")], capture_output=True, text=True, env=env,
+                             cwd=self.proj, timeout=30).stdout
+        self.assertIn("/chutora doctor", out)
+        self.assertNotIn("/chutora:chutora", out)
 
 
 if __name__ == "__main__":

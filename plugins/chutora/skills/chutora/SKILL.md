@@ -1,10 +1,12 @@
 ---
 name: chutora
-description: Chutora 入口:/chutora、狀態、doctor、模式、語言、各項開關、ask
+description: Chutora 入口:狀態、doctor、模式、語言、各項開關、ask
 ---
-# /chutora
+# Chutora 入口
 
-執行 `python3 "${CLAUDE_SKILL_DIR}/chutora.py"`，把使用者在 `/chutora` 後面打的參數原樣帶上：
+入口指令是 `/chutora`（Cowork、install.sh 複製安裝）；CLI 用外掛安裝時平台會加上外掛名，變成 `/chutora:chutora`。下面統稱「入口指令」。
+
+執行 `python3 "${CLAUDE_SKILL_DIR}/chutora.py"`，把使用者在入口指令後面打的參數原樣帶上：
 
 - 沒有參數 → 狀態總覽與功能選單
 - `doctor`（或「健檢」）→ 唯讀安裝健檢
@@ -23,7 +25,7 @@ description: Chutora 入口:/chutora、狀態、doctor、模式、語言、各�
 
 - 狀態總覽：把腳本輸出原樣給使用者（它已經依語言輸出），不要另外改寫或刪減選單。使用者接著回覆編號或名稱時，就執行對應的 skill 或指令；使用者問被瘦身的輸出少了什麼時，用 Read 讀瘦身說明裡給的原文路徑（`~/.claude/chutora/raw/<id>.log`）。
 - ledger：把腳本輸出原樣給使用者，不要改寫數字；它是估算（收入偏低、支出偏高），被問到就照表尾的說明解釋。
-- doctor：先講結果那一行，再列出「要修」的項目與修法；「選用」項目簡短帶過。不要自動執行修法，問使用者要不要做。
+- doctor：先講結果那一行，再列出「要修」的項目與修法；「選用」項目簡短帶過。不要自動執行修法，問使用者要不要做。在 Cowork（`CLAUDE_CODE_ENTRYPOINT` 以 `remote_cowork` 開頭）：腳本跑完後，用 device_list_dir 檢查使用者已連接的資料夾有沒有 `claude-memory/`；有就回報 OK，沒有就請使用者用「Add folder」連接記憶資料夾。不要建議 route-setup。
 - mode：切換後，這個對話剩下的部分也照新模式做（新模式的規則在 `../../hooks/modes/` 或 `~/.claude/hooks/chutora/modes/` 的對應檔案，讀一次即可）；新對話開始時 hook 會自動帶入。
 - ask：腳本只印步驟；你接著真的去問（用 AskUserQuestion，題數照腳本寫的上限），問完把答案寫成任務說明，再繼續原本的工作。只有主對話能反問，子 agent 不行。
 - ok／undo：上方若已有「Chutora 已依使用者這則訊息處理」的提示，代表 hook 已經處理好，直接轉告結果，不要再執行腳本。`ok … auto` 只能由使用者本人回覆，你自己跑會被守門攔下（正常，不要繞過）。

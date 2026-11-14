@@ -5,6 +5,8 @@ disable-model-invocation: true
 ---
 # Route setup
 
+**第 0 步：** 先跑 `printenv CLAUDE_CODE_ENTRYPOINT`。若以 `remote_cowork` 開頭（Cowork），只回一句「這個功能要在 CLI 用」，並說明原因：設定要寫進 `~/.claude`，而 Cowork 每個 task 都會重建它，寫了也留不住。然後停止，不做任何事。
+
 chutora 裝完就能用；這個 skill 只是把「想要完整功能」要做的事一項一項帶你做完。**每一項都先說「做什麼 → 影響 → 怎麼還原」，一次只問一項，使用者可以略過任何一項。** 沒得到同意前不要動任何檔案。
 
 寫 `settings.json` 一律透過 `python3 "${CLAUDE_SKILL_DIR}/apply_settings.py"`，不要自己用 Edit 或 Write 改它。這支腳本只碰 `statusLine` 與 `autoCompactWindow`，已有值不覆蓋，壞掉的 JSON 不寫，寫入前自動備份成 `settings.json.bak-<時間>`。因為你已經逐項問過使用者，Chutora 的危險守門認得這支（Chutora 自己目錄裡的）腳本，不會再跳第二次確認；路徑要照寫 `${CLAUDE_SKILL_DIR}/apply_settings.py`，複製到別處或同一行再重導向到設定檔，守門就會照常詢問。

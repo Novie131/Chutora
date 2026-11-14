@@ -46,6 +46,10 @@ AGENTS_DEST="${HOME}/.claude/agents"
 SKILLS_DEST="${HOME}/.claude/skills"
 HOOKS_LINK="${HOME}/.claude/hooks/${PLUGIN_NAME}"
 MANIFEST="${HOME}/.claude/.chutora-installed"
+OLD_HUB_REL="skills/chutora-hub"   # 0.16.0-beta.9 以前入口 skill 的資料夾名(現在是 skills/chutora)
+# ~/.claude/skills/chutora/ 現在是入口 skill 的位置(裡面有 SKILL.md);
+# 沒有 SKILL.md 的才是很早期整包複製的錯誤位置(不會被載入)
+is_legacy_plugin_dest() { [[ ( -e "$PLUGIN_DEST" || -L "$PLUGIN_DEST" ) && ! -f "${PLUGIN_DEST}/SKILL.md" ]]; }
 
 MODE="copy"
 WITH_EXPLORE=0
@@ -141,7 +145,7 @@ if [[ "$MODE" == "uninstall" ]]; then
       rm -f "$ml" && ok "已移除選單列連結 ${ml/#$HOME/~}"
     fi
   done
-  [[ -d "$PLUGIN_DEST" ]] && rm -rf "$PLUGIN_DEST" && ok "已移除 $PLUGIN_DEST"
+  if is_legacy_plugin_dest; then rm -rf "$PLUGIN_DEST" && ok "已移除 $PLUGIN_DEST"; fi
   [[ -d "$LEGACY_DEST" ]] && rm -rf "$LEGACY_DEST" && ok "已移除舊版 $LEGACY_DEST"
   # agent(給沒有清單的舊安裝用):只移除連到本 repo 的連結,或跟 repo 內容相同的複本;
   # 內容不同的同名檔可能是使用者自己寫的,保留並提醒
@@ -366,9 +370,25 @@ setup_menubar() {
 }
 
 # ---------- 清掉舊版錯誤的安裝位置 ----------
-if [[ -e "$PLUGIN_DEST" || -L "$PLUGIN_DEST" ]]; then
+if is_legacy_plugin_dest; then
   rm -rf "$PLUGIN_DEST"
   ok "舊版安裝位置 ~/.claude/skills/${PLUGIN_NAME}/ 不會被載入,已移除"
+fi
+# 入口 skill 改名(chutora-hub → chutora):清掉舊名字的安裝,以免同一個入口出現兩次。
+# 只動連到本 repo 的連結、或安裝清單裡有的複本;使用者自己放的同名資料夾不碰
+if [[ "$MODE" != "agents" ]]; then
+  OLD_HUB_DEST="${HOME}/.claude/${OLD_HUB_REL}"
+  if [[ -L "$OLD_HUB_DEST" ]]; then
+    if [[ "$(readlink "$OLD_HUB_DEST")" == "${SRC_DIR}/"* ]]; then
+      rm -f "$OLD_HUB_DEST"
+      ok "入口已改名為 /chutora,已移除舊連結 ~/.claude/${OLD_HUB_REL}"
+    fi
+  elif [[ -d "$OLD_HUB_DEST" && -f "$MANIFEST" ]] && grep -qxF -- "$OLD_HUB_REL" "$MANIFEST"; then
+    rm -rf "$OLD_HUB_DEST"
+    { grep -vxF -- "$OLD_HUB_REL" "$MANIFEST" || true; } > "${MANIFEST}.tmp"
+    mv "${MANIFEST}.tmp" "$MANIFEST"
+    ok "入口已改名為 /chutora,已移除舊的 ~/.claude/${OLD_HUB_REL}"
+  fi
 fi
 if [[ -d "$LEGACY_DEST" ]]; then
   warn "偵測到舊版 tiered-agents($LEGACY_DEST),兩者並存時 agent 會重複出現。"

@@ -47,9 +47,10 @@ sys.path.insert(0, HERE)
 import changes  # noqa: E402
 
 try:
-    from compact import lang
+    from compact import lang, hub
 except Exception:  # pragma: no cover
     lang = lambda: "en"  # noqa: E731
+    hub = lambda sub="": ("/chutora " + sub).rstrip()  # noqa: E731
 
 ALPHA, M = 1.0, 5.0
 SIM_MIN = 0.6
@@ -603,11 +604,11 @@ def notify_text(items):
     ids = items[0]["id"] if n == 1 else "<id>"
     who = "ok " + (ids if n == 1 else "all")
     return T(f"Chutora：有 {n} 個動作還沒確認（自動執行、或你剛允許的；{lst}）。請在這次回覆的最後附上剛好一行（多個合併成一行）："
-             f"「Chutora 自動做了 {n} 件：<簡述>。回 /chutora {who} auto（這類以後可自動）、/chutora {who} ask（下次先問我）"
-             f"或 /chutora undo {ids}（復原）」。使用者回應前，每次都會再提醒；ok … auto 只能由使用者本人回覆。",
+             f"「Chutora 自動做了 {n} 件：<簡述>。回 {hub()} {who} auto（這類以後可自動）、{hub()} {who} ask（下次先問我）"
+             f"或 {hub()} undo {ids}（復原）」。使用者回應前，每次都會再提醒；ok … auto 只能由使用者本人回覆。",
              f"Chutora: {n} action(s) not confirmed yet (run automatically or just allowed by you; {lst_en}). End this reply with exactly one line "
-             f"(merge them into one): \"Chutora did {n} thing(s) automatically: <summary>. Reply /chutora {who} auto "
-             f"(this kind may be automatic), /chutora {who} ask (ask me next time) or /chutora undo {ids} (restore).\" "
+             f"(merge them into one): \"Chutora did {n} thing(s) automatically: <summary>. Reply {hub()} {who} auto "
+             f"(this kind may be automatic), {hub()} {who} ask (ask me next time) or {hub()} undo {ids} (restore).\" "
              f"This reminder repeats until the user responds; only the user may answer ok … auto.")
 
 
@@ -617,7 +618,7 @@ def notify(data):
     if not isinstance(data, dict):
         return None
     prompt = str(data.get("prompt") or "")
-    m = re.match(r"\s*/(?:chutora:)?chutora\s+(ok|undo|好|復原)\s+(\S+)(?:\s+(\S+))?\s*$", prompt)
+    m = re.match(r"\s*/(?:chutora:chutora|chutora-hub|chutora)\s+(ok|undo|好|復原)\s+(\S+)(?:\s+(\S+))?\s*$", prompt)
     if m:  # 使用者本人打的回饋：在這裡直接處理（Claude 自己跑 ok … auto 會被守門攔下）
         pd = project_dir(data)
         if m.group(1) in ("ok", "好"):
@@ -628,7 +629,7 @@ def notify(data):
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": T(
             f"Chutora 已依使用者這則訊息處理完畢（不要再執行 chutora.py ok／undo，直接把結果告訴使用者）：\n{text}",
             f"Chutora already handled this message from the user (do not run chutora.py ok/undo again; just tell the user the result):\n{text}")}}
-    if re.match(r"\s*/(?:chutora:)?chutora\b", prompt):
+    if re.match(r"\s*/(?:chutora:chutora|chutora-hub|chutora)\b", prompt):
         return None  # 使用者正在查看，不必再提醒
     parts = []
     items = pending(project_dir(data), data.get("transcript_path"))
@@ -700,8 +701,8 @@ def list_changes(n=10, pd=None, transcript=None):
         out.append(T("最近已處理：", "Recently handled:"))
         for c in recent:
             out.append(f"- {c['id']}  {c.get('action')}  {_summ(c, 80)}  → {c.get('user_response') or ('quiet' if c.get('quiet') else '')}")
-    out.append(T("回應：/chutora ok <id|all> auto（這類以後可自動）｜ask（下次先問我）；/chutora undo <id> 復原",
-                 "Respond: /chutora ok <id|all> auto (may be automatic) | ask (ask me next time); /chutora undo <id> to restore"))
+    out.append(T(f"回應：{hub()} ok <id|all> auto（這類以後可自動）｜ask（下次先問我）；{hub()} undo <id> 復原",
+                 f"Respond: {hub()} ok <id|all> auto (may be automatic) | ask (ask me next time); {hub()} undo <id> to restore"))
     return "\n".join(out)
 
 
@@ -899,14 +900,14 @@ def pretool(data, hits=None):
             record_decision(res, path=dpath, change_id=cid, auto=True, category=cat)
             _remember(data, {"confirm": cid, "pd": pd, "tp": tp})
             short_cmd = cand["summary"][:80]
-            reason = T(f"Chutora 決策引擎自動允許（你先前同意這類可自動；已建復原點，/chutora undo {cid} 可還原）：{short_cmd}",
-                       f"Chutora decision engine auto-approved this (you said this kind may be automatic; restore point saved, /chutora undo {cid} restores it): {short_cmd}")
+            reason = T(f"Chutora 決策引擎自動允許（你先前同意這類可自動；已建復原點，{hub()} undo {cid} 可還原）：{short_cmd}",
+                       f"Chutora decision engine auto-approved this (you said this kind may be automatic; restore point saved, {hub()} undo {cid} restores it): {short_cmd}")
             if res["simple"]:
-                ctx = T(f"Chutora 自動允許了 `{short_cmd}`（已建復原點）。在這次回覆最後附一行即可：「Chutora 自動：{short_cmd}（/chutora undo {cid} 可復原）」，之後不再提醒。",
-                        f"Chutora auto-approved `{short_cmd}` (restore point saved). Just end this reply with one line: \"Chutora auto: {short_cmd} (/chutora undo {cid} restores)\"; no further reminders.")
+                ctx = T(f"Chutora 自動允許了 `{short_cmd}`（已建復原點）。在這次回覆最後附一行即可：「Chutora 自動：{short_cmd}（{hub()} undo {cid} 可復原）」，之後不再提醒。",
+                        f"Chutora auto-approved `{short_cmd}` (restore point saved). Just end this reply with one line: \"Chutora auto: {short_cmd} ({hub()} undo {cid} restores)\"; no further reminders.")
             else:
-                ctx = T(f"Chutora 自動允許了 `{short_cmd}`（已建復原點，變更 {cid}）。在這次回覆最後附一行：「Chutora 自動做了：{short_cmd} — /chutora ok {cid} auto｜ask，或 /chutora undo {cid}」。",
-                        f"Chutora auto-approved `{short_cmd}` (restore point saved, change {cid}). End this reply with one line: \"Chutora did automatically: {short_cmd} — /chutora ok {cid} auto|ask, or /chutora undo {cid}\".")
+                ctx = T(f"Chutora 自動允許了 `{short_cmd}`（已建復原點，變更 {cid}）。在這次回覆最後附一行：「Chutora 自動做了：{short_cmd} — {hub()} ok {cid} auto｜ask，或 {hub()} undo {cid}」。",
+                        f"Chutora auto-approved `{short_cmd}` (restore point saved, change {cid}). End this reply with one line: \"Chutora did automatically: {short_cmd} — {hub()} ok {cid} auto|ask, or {hub()} undo {cid}\".")
             return _hook("allow", reason, ctx)
     if hits:
         return None  # 守門照樣問；guard.py 之後呼叫 note_ask() 把這次記下來
@@ -921,8 +922,8 @@ def pretool(data, hits=None):
                                  tool_use_id=data.get("tool_use_id"), ran=False)
             record_decision(res, path=dpath, change_id=cid, auto=True, by="bypassPermissions", category=cat)
             _remember(data, {"confirm": cid, "pd": pd, "tp": tp})
-            return _hook(ctx=T(f"Chutora：略過權限模式下會直接執行 `{cand['summary'][:80]}`，已先建復原點（變更 {cid}）。在這次回覆最後附一行：「Chutora 已建復原點：{cand['summary'][:60]} — /chutora ok {cid} auto｜ask，或 /chutora undo {cid}」。",
-                               f"Chutora: in bypass-permissions mode `{cand['summary'][:80]}` runs without a prompt, so a restore point was saved first (change {cid}). End this reply with one line: \"Chutora saved a restore point: {cand['summary'][:60]} — /chutora ok {cid} auto|ask, or /chutora undo {cid}\"."))
+            return _hook(ctx=T(f"Chutora：略過權限模式下會直接執行 `{cand['summary'][:80]}`，已先建復原點（變更 {cid}）。在這次回覆最後附一行：「Chutora 已建復原點：{cand['summary'][:60]} — {hub()} ok {cid} auto｜ask，或 {hub()} undo {cid}」。",
+                               f"Chutora: in bypass-permissions mode `{cand['summary'][:80]}` runs without a prompt, so a restore point was saved first (change {cid}). End this reply with one line: \"Chutora saved a restore point: {cand['summary'][:60]} — {hub()} ok {cid} auto|ask, or {hub()} undo {cid}\"."))
         return None
     if res["cold"]:  # 第一次遇到：使用者允許執行後，問要不要以後自動
         _remember(data, {"summary": summary, "category": cat, "res": res, "session": data.get("session_id"),
@@ -943,8 +944,8 @@ def note_ask(data, hits, change_id):
         res = _score_cand(cand, changes.read(path=dpath))
         res["basis"] = cand["basis"]
         record_decision(res, path=dpath, change_id=change_id, auto=False, category=cand["category"])
-        return T(f"（Chutora 決策引擎：這類可以學。允許後若希望以後自動〔先建復原點〕，請回 /chutora ok {change_id} auto。）",
-                 f" (Chutora decision engine: this kind can be learned. If it should be automatic from now on [with a restore point first], reply /chutora ok {change_id} auto.)")
+        return T(f"（Chutora 決策引擎：這類可以學。允許後若希望以後自動〔先建復原點〕，請回 {hub()} ok {change_id} auto。）",
+                 f" (Chutora decision engine: this kind can be learned. If it should be automatic from now on [with a restore point first], reply {hub()} ok {change_id} auto.)")
     except Exception:
         return ""
 
@@ -1153,8 +1154,8 @@ def cli_score(a):
 def cli_record(a):
     d = next((x for x in load_decisions(project_dir()) if x.get("id") == a.id), None)
     if d and d.get("type") == AUTO_TYPE:  # 「能不能自動」只能由使用者用 /chutora ok／undo 回答
-        print(T("這筆是自動執行的決策，要由使用者用 /chutora ok 或 /chutora undo 回應。",
-                "This is an auto-run decision; only the user can answer it with /chutora ok or /chutora undo."))
+        print(T(f"這筆是自動執行的決策，要由使用者用 {hub()} ok 或 {hub()} undo 回應。",
+                f"This is an auto-run decision; only the user can answer it with {hub()} ok or {hub()} undo."))
         return 1
     b = resolve_decision(a.id, a.outcome, pd=project_dir())
     if b is None:

@@ -321,7 +321,7 @@ class NotifyFeedbackTest(unittest.TestCase):
         ctx = self.prompt(f"/chutora undo {cid2}")
         self.assertIn("已復原", ctx)
         self.assertTrue((self.proj / "build" / "x").exists())
-        hub = ROOT / "plugins" / "chutora" / "skills" / "chutora-hub" / "chutora.py"
+        hub = ROOT / "plugins" / "chutora" / "skills" / "chutora" / "chutora.py"
         out = self.run_py(hub, "changes")
         self.assertIn("待確認 1", out)
         self.assertIn(cid, out)
@@ -345,7 +345,7 @@ class NotifyFeedbackTest(unittest.TestCase):
 
     def test_guard_blocks_self_grant(self):
         import guard
-        for cmd in ("python3 skills/chutora-hub/chutora.py ok all auto", "python3 hooks/decide.py ok x auto",
+        for cmd in ("python3 skills/chutora/chutora.py ok all auto", "python3 hooks/decide.py ok x auto",
                     "echo '{}' >> claude-memory/decisions.jsonl"):
             r = guard.explain(cmd, str(self.proj))
             self.assertTrue(r and any(h[0] == "self-grant" for h in r[1]), cmd)
@@ -364,7 +364,7 @@ class PreToolUseTest(unittest.TestCase):
         (self.proj / "claude-memory").mkdir(parents=True)
         self.env = dict(os.environ, HOME=str(self.home), CLAUDE_PROJECT_DIR=str(self.proj), CHUTORA_LANG="zh",
                         GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@e", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@e")
-        for k in ("CHUTORA_GUARD", "CHUTORA_DECIDE", "CHUTORA_MODE"):
+        for k in ("CHUTORA_GUARD", "CHUTORA_DECIDE", "CHUTORA_MODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PLUGIN_ROOT"):
             self.env.pop(k, None)
         self.sh("git", "init", "-q")
         (self.proj / "f.txt").write_text("v1")
@@ -554,6 +554,33 @@ class OnDemandTest(unittest.TestCase):
 
     def test_3_off_switch(self):
         self.assertEqual(self.prompt("你決定", CHUTORA_DECIDE="0"), "")
+
+    def test_reply_accepts_all_three_entry_names(self):
+        """/chutora、/chutora:chutora、/chutora-hub（舊名，仍接受）的 ok／undo 都被 hook 接住；/chutora-hubx 不行。"""
+        import changes
+        for name in ("/chutora", "/chutora:chutora", "/chutora-hub"):
+            for verb, extra in (("ok", " auto"), ("undo", "")):
+                with self.subTest(name=name, verb=verb):
+                    cid = changes.record("auto_allow", "Bash: rm -rf build", project_dir=str(self.proj), restore_point="x")
+                    ctx = self.prompt(f"{name} {verb} {cid}{extra}")
+                    self.assertIn("已依使用者這則訊息處理", ctx)
+        for bad in ("/chutora-hubx ok abc auto", "/chutora-hubx undo abc", "/chutorax ok abc auto"):
+            with self.subTest(bad=bad):
+                self.assertNotIn("已依使用者這則訊息處理", self.prompt(bad))
+
+    def test_pending_reminder_uses_platform_entry_name(self):
+        import changes
+        changes.record("auto_allow", "Bash: rm -rf build", project_dir=str(self.proj), restore_point="x")
+        cases = ((dict(CLAUDE_CODE_ENTRYPOINT="remote_cowork", CLAUDE_PLUGIN_ROOT=str(HOOKS.parent)), "/chutora undo"),
+                 (dict(CLAUDE_PLUGIN_ROOT=str(HOOKS.parent)), "/chutora:chutora undo"),
+                 ({}, "/chutora undo"))
+        for env, want in cases:
+            with self.subTest(env=env):
+                ctx = self.prompt("hello", **env)
+                self.assertIn(want, ctx)
+                if want == "/chutora undo":
+                    self.assertNotIn("/chutora-hub", ctx)
+                    self.assertNotIn("/chutora:chutora", ctx)
 
     def test_3_and_1_combined(self):
         import changes

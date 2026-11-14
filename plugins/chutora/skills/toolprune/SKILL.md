@@ -4,6 +4,8 @@ description: 找出長期沒用的工具/MCP,建議停用省 token
 ---
 # Toolprune（工具修剪）
 
+**第 0 步：** 先跑 `printenv CLAUDE_CODE_ENTRYPOINT`。若以 `remote_cowork` 開頭（Cowork），只回一句「這個功能要在 CLI 用」，並說明原因：Cowork 沒有跨 task 的使用紀錄，看不到哪些工具沒用到。然後停止，不做任何事。
+
 每個載入的工具，它的定義每一輪都會被送進 context，不管你有沒有用到。這招取自 TokenEconomizer：**把長期沒用到的工具關掉，用到時再開回來。** 這份 skill 只做「指認＋建議」，關不關由你決定。
 
 ## 它怎麼知道誰沒用到

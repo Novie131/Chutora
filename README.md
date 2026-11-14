@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/Novie131/chutora/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Novie131/chutora/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="version 0.16.0-beta.8" src="https://img.shields.io/badge/version-0.16.0--beta.8-FF6A26">
+  <img alt="version 0.16.0-beta.10" src="https://img.shields.io/badge/version-0.16.0--beta.10-FF6A26">
   <img alt="Claude Code plugin" src="https://img.shields.io/badge/Claude%20Code-plugin-1B2D52">
   <img alt="VS Code supported" src="https://img.shields.io/badge/VS%20Code-supported-1B2D52">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-2EA043"></a>
@@ -163,6 +163,14 @@
 | 駕駛艙面板（`agent-board`） | 選裝 | 輸入框上方或側邊的常駐面板：「現在」大卡、待辦分格進度、三色工作量長條（交出去的比例、瘦身擋下的量、主對話 context）、動作時間線（白話＋原始指令、子 agent 縮排在派工下）、碰過的檔案（附增刪行數）、子 agent 列表。桌面版／VS Code／手機用圖像版，終端機用文字版。用 `/agent-board` 開關 |
 | `reply-detail` | 選裝 | 回覆預設精簡三段（現況／你要做的／需要你決定或提供）；用看板的「⇄ 回覆：精簡／詳細」切換，或輸入「詳細說明」單次改寫成詳細版 |
 | `route-setup` | 指令 | 一次性完整設定：記憶庫、Haiku 版 Explore、自動壓縮門檻、狀態列。一次只問一項，改設定前先備份 |
+
+**各平台的指令名稱**：入口統一叫 `/chutora`；只有 CLI 用 plugin 安裝時，平台會在前面加上外掛名。其他 skill 的叫法照下表。
+
+| 平台／安裝方式 | 入口 | 其他 skill（例） |
+|---|---|---|
+| CLI（plugin 安裝） | `/chutora:chutora` | `/chutora:handoff` |
+| CLI（install.sh 複製安裝） | `/chutora` | `/handoff` |
+| Cowork | `/chutora` | 直接說「交接一下」（`/` 清單由平台列出） |
 
 ### 10. 用量儀表：額度與淨省一眼看
 
@@ -333,7 +341,7 @@ ANTHROPIC_API_KEY=... python3 bench/run.py --runs 3 --model opus
 
 ## <img src="assets/icons/pin.svg" width="26" height="26" alt=""> 狀態
 
-**v0.16.0-beta.8 — 早期版本（實驗中：feat/v2-batch2）。** 0.10.0 以前叫 smart-agent-route、0.7.0 以前叫 tiered-agents，升級請先移除舊版（見 [docs/部署安裝.md](docs/部署安裝.md#從-smart-agent-route0100-以前升級)）。 context 提醒（現已預設關閉）、handoff、bulk、Explore 覆蓋版移植自作者的個人設定：hook 已在真實對話中觸發、Explore 與 bulk 已確認跑在 Haiku，但都還在驗證期。worker-hard 升級鏈、research skill 與 plugin 形式的 hook 尚未實際使用。agent-board 與 reply-detail 已在 VS Code 擴充 2.1.301 實測過看板；常駐模式、看板裡的按鈕與回覆格式注入還在驗證。0.12 新增的 `/chutora`、doctor、三種模式、中英雙語與每週回顧已有單元測試，還沒在真實對話中長期驗證。0.13 的噪音輸出瘦身與 0.14 的讀檔去重、MCP 輸出瘦身、反問都有單元測試，但替換工具輸出的格式是依 Claude Code 型別定義與官方文件推斷，還沒在真實對話中確認。0.16 的危險守門、觀察紀錄與 MCP 瘦身修正有單元測試，並用 `claude -p`（Claude Code 2.1.319）實測過：守門在預設模式與 `--dangerously-skip-permissions` 下都把要問的指令攔下沒有執行、一般指令照常執行；觀察紀錄不增加 token；長篇純文字的 MCP 輸出完整保留、長 JSON 陣列照常瘦身。0.16.0-beta.2 的略過權限模式直接擋、route-setup 只問一次、觀察紀錄隱私開關與被瘦身／重讀訊號有單元測試，並用 `claude -p --dangerously-skip-permissions`（Claude Code 2.1.319）實測：hook 收到的 `permission_mode` 是 `bypassPermissions`，force push 到不存在的 remote 被直接擋下、訊息正確，`git reset --hard` 仍是「先問你」（非互動沒人確認所以沒執行），一般指令照常；觀察紀錄出現 `trimmed` 與 `reread`。互動模式下守門跳出的確認畫面還沒實測，可照[疑難排解](docs/troubleshooting.md#在你自己的互動式-claude-code-驗證危險守門)自己驗證。 0.16.0-beta.3 的決策引擎有單元測試（公式、平滑、冷啟動、相似度、校準、門檻與模式、復原點與 undo、通知與回饋、守門整合），並用 `claude -p`（Claude Code 2.1.319、Sonnet）實測：暫存專案裡 `rm -rf build/` 第一次在略過權限模式下照常執行、先建復原點並在回覆結尾附一行；回 `/chutora:chutora ok <id> auto`（由 UserPromptSubmit hook 直接處理）後，預設權限模式的 `claude -p` 也自動執行了同一個指令並通知，換成 `rm -rf dist/` 就沒有自動（被拒）；`/chutora:chutora undo <id>` 把 `build/` 還原；force push 到不存在的 remote 在略過權限模式下直接擋、預設模式先問，回 `ok … auto` 也學不成自動；settings 的 `permissions.deny` 仍然優先於 hook 的 allow。一般流程每個請求固定多約 320 個輸入 token（分工慣例多兩行）。互動模式下的通知與回饋還沒實測。0.16.0-beta.8 新增的用量儀表（狀態列額度／上輪／淨省≈、Mac 選單列、面板額度區、PreCompact／SessionEnd 自動交接快照、提醒預設關閉）有單元測試；狀態列用假的 stdin JSON 在雲端容器實跑通過，選單列用假 usage.json 與假 Codex 檔案在 Linux 實跑通過，面板 mod 以 `claude plugin test` 掛載通過；真實訂閱帳號的互動式 CLI、macOS＋SwiftBar、真實 Desktop／VS Code 面板與真實 Codex 檔案都還沒實測，詳見[支援平台](docs/spec.md#支援平台目標四個平台都有效)。淨省≈ 是估算，照實顯示，可能是負的，不代表固定省下多少。
+**v0.16.0-beta.10 — 早期版本（實驗中：feat/v2-batch2）。** 0.10.0 以前叫 smart-agent-route、0.7.0 以前叫 tiered-agents，升級請先移除舊版（見 [docs/部署安裝.md](docs/部署安裝.md#從-smart-agent-route0100-以前升級)）。 context 提醒（現已預設關閉）、handoff、bulk、Explore 覆蓋版移植自作者的個人設定：hook 已在真實對話中觸發、Explore 與 bulk 已確認跑在 Haiku，但都還在驗證期。worker-hard 升級鏈、research skill 與 plugin 形式的 hook 尚未實際使用。agent-board 與 reply-detail 已在 VS Code 擴充 2.1.301 實測過看板；常駐模式、看板裡的按鈕與回覆格式注入還在驗證。0.12 新增的 `/chutora`、doctor、三種模式、中英雙語與每週回顧已有單元測試，還沒在真實對話中長期驗證。0.13 的噪音輸出瘦身與 0.14 的讀檔去重、MCP 輸出瘦身、反問都有單元測試，但替換工具輸出的格式是依 Claude Code 型別定義與官方文件推斷，還沒在真實對話中確認。0.16 的危險守門、觀察紀錄與 MCP 瘦身修正有單元測試，並用 `claude -p`（Claude Code 2.1.319）實測過：守門在預設模式與 `--dangerously-skip-permissions` 下都把要問的指令攔下沒有執行、一般指令照常執行；觀察紀錄不增加 token；長篇純文字的 MCP 輸出完整保留、長 JSON 陣列照常瘦身。0.16.0-beta.2 的略過權限模式直接擋、route-setup 只問一次、觀察紀錄隱私開關與被瘦身／重讀訊號有單元測試，並用 `claude -p --dangerously-skip-permissions`（Claude Code 2.1.319）實測：hook 收到的 `permission_mode` 是 `bypassPermissions`，force push 到不存在的 remote 被直接擋下、訊息正確，`git reset --hard` 仍是「先問你」（非互動沒人確認所以沒執行），一般指令照常；觀察紀錄出現 `trimmed` 與 `reread`。互動模式下守門跳出的確認畫面還沒實測，可照[疑難排解](docs/troubleshooting.md#在你自己的互動式-claude-code-驗證危險守門)自己驗證。 0.16.0-beta.3 的決策引擎有單元測試（公式、平滑、冷啟動、相似度、校準、門檻與模式、復原點與 undo、通知與回饋、守門整合），並用 `claude -p`（Claude Code 2.1.319、Sonnet）實測：暫存專案裡 `rm -rf build/` 第一次在略過權限模式下照常執行、先建復原點並在回覆結尾附一行；回 `/chutora:chutora ok <id> auto`（由 UserPromptSubmit hook 直接處理）後，預設權限模式的 `claude -p` 也自動執行了同一個指令並通知，換成 `rm -rf dist/` 就沒有自動（被拒）；`/chutora:chutora undo <id>` 把 `build/` 還原；force push 到不存在的 remote 在略過權限模式下直接擋、預設模式先問，回 `ok … auto` 也學不成自動；settings 的 `permissions.deny` 仍然優先於 hook 的 allow。一般流程每個請求固定多約 320 個輸入 token（分工慣例多兩行）。互動模式下的通知與回饋還沒實測。0.16.0-beta.8 新增的用量儀表（狀態列額度／上輪／淨省≈、Mac 選單列、面板額度區、PreCompact／SessionEnd 自動交接快照、提醒預設關閉）有單元測試；狀態列用假的 stdin JSON 在雲端容器實跑通過，選單列用假 usage.json 與假 Codex 檔案在 Linux 實跑通過，面板 mod 以 `claude plugin test` 掛載通過；真實訂閱帳號的互動式 CLI、macOS＋SwiftBar、真實 Desktop／VS Code 面板與真實 Codex 檔案都還沒實測，詳見[支援平台](docs/spec.md#支援平台目標四個平台都有效)。淨省≈ 是估算，照實顯示，可能是負的，不代表固定省下多少。
 
 已知會需要調整的地方：
 

@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ASK = ROOT / "plugins" / "chutora" / "hooks" / "ask.py"
-HUB = ROOT / "plugins" / "chutora" / "skills" / "chutora-hub" / "chutora.py"
+HUB = ROOT / "plugins" / "chutora" / "skills" / "chutora" / "chutora.py"
 
 
 class AskTest(unittest.TestCase):
@@ -64,7 +64,10 @@ class AskTest(unittest.TestCase):
         self.assertIsNone(self.run_hook("先問我"))
 
     def hub(self, *args, extra=None):
-        return subprocess.run([sys.executable, str(HUB), *args], capture_output=True, text=True, env=self.env(extra), timeout=30)
+        e = self.env(extra)
+        if not (extra and "CLAUDE_CODE_ENTRYPOINT" in extra):
+            e.pop("CLAUDE_CODE_ENTRYPOINT", None)  # 平台偵測不受外部環境影響
+        return subprocess.run([sys.executable, str(HUB), *args], capture_output=True, text=True, env=e, timeout=30)
 
     def test_hub_ask_prints_steps(self):
         r = self.hub("ask")
@@ -84,7 +87,7 @@ class AskTest(unittest.TestCase):
 
     def test_hub_status_shows_new_switches(self):
         out = self.hub().stdout
-        for s in ("讀檔去重", "MCP 輸出瘦身", "反問", "/chutora ask"):
+        for s in ("讀檔去重", "MCP 輸出瘦身", "反問", "/chutora:chutora ask"):
             self.assertIn(s, out)
 
 

@@ -79,9 +79,50 @@ class InstallTest(unittest.TestCase):
 
     # d
     def test_legacy_location_removed(self):
+        """很早期整包複製的 ~/.claude/skills/chutora/（沒有 SKILL.md）會被清掉，換成現在的入口 skill。"""
         legacy = self.user_file("skills/chutora/old.md")
+        r = self.run_install()
+        self.assertIn("舊版安裝位置", r.stdout)
+        self.assertFalse(legacy.exists())
+        self.assertTrue((legacy.parent / "SKILL.md").is_file())
+
+    def test_entry_skill_survives_rerun(self):
+        """入口 skill 裝在 ~/.claude/skills/chutora/：重跑不會被當成舊版位置刪掉。"""
         self.run_install()
-        self.assertFalse(legacy.parent.exists())
+        entry = self.claude / "skills" / "chutora"
+        self.assertTrue((entry / "SKILL.md").is_file())
+        self.assertTrue((entry / "chutora.py").is_file())
+        r = self.run_install()
+        self.assertNotIn("舊版安裝位置", r.stdout)
+        self.assertTrue((entry / "SKILL.md").is_file())
+        self.run_install("--uninstall")
+        self.assertFalse(entry.exists())
+
+    def test_old_hub_copy_removed_on_upgrade(self):
+        """beta.9 以前裝的 skills/chutora-hub（清單裡有）升級時移除；不在清單裡的同名資料夾不碰。"""
+        self.run_install()
+        old = self.user_file("skills/chutora-hub/SKILL.md")
+        self.run_install()
+        self.assertTrue(old.exists())  # 不在清單：當成使用者自己的
+        with self.manifest.open("a") as f:
+            f.write("skills/chutora-hub\n")
+        r = self.run_install()
+        self.assertFalse(old.parent.exists())
+        self.assertNotIn("skills/chutora-hub", self.manifest_lines())
+        self.assertIn("skills/chutora", self.manifest_lines())
+        self.assertIn("入口已改名", r.stdout)
+
+    def test_old_hub_link_removed_on_upgrade(self):
+        self.run_install("--link")
+        old = self.claude / "skills" / "chutora-hub"
+        old.symlink_to(SRC / "skills" / "chutora-hub")  # 改名後失效的舊連結
+        foreign = self.tmp / "foreign-hub"
+        foreign.mkdir()
+        self.run_install("--link")
+        self.assertFalse(old.is_symlink())
+        old.symlink_to(foreign)  # 連到別處的不碰
+        self.run_install("--link")
+        self.assertTrue(old.is_symlink())
 
     # e
     def test_legacy_smart_agent_route_warned(self):

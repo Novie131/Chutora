@@ -422,13 +422,35 @@ class SessionStartTest(SessionStartBase):
         self.assertEqual(r.returncode, 0)
         d = json.loads(r.stdout)
         self.assertEqual(d["hookSpecificOutput"]["hookEventName"], "SessionStart")
-        mode_block = (HOOKS / "modes" / "balanced.zh.md").read_text().strip()
+        mode_block = (HOOKS / "modes" / "balanced.zh.md").read_text().strip().replace("{{HUB}}", "/chutora")
         guide = GUIDE.read_text().strip().replace("{{HOOKS}}", str(HOOKS.resolve()))  # 換成 hooks 目錄的實際路徑
         self.assertEqual(d["hookSpecificOutput"]["additionalContext"].strip(), guide + "\n\n" + mode_block)
         self.assertNotIn("{{HOOKS}}", d["hookSpecificOutput"]["additionalContext"])
+        self.assertNotIn("{{HUB}}", d["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("`/chutora mode`", d["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("輸入 /chutora 看狀態", d["systemMessage"])
         self.assertIn("/route-setup", d["systemMessage"])
         self.assertNotIn("chutora:route-setup", d["systemMessage"])
         self.assertEqual(self.shown(), "1")
+
+    def test_cowork_first_use_tip_and_mode_line(self):
+        """Cowork：入口是 /chutora（就算 CLAUDE_PLUGIN_ROOT 有值）、首次提示不提 route-setup、模式行的 {{HUB}} 已替換。"""
+        for lang, tip in (("zh", "輸入 /chutora 看狀態與功能"), ("en", "Type /chutora to see the status")):
+            with self.subTest(lang=lang):
+                r = self.run_hook(CHUTORA_LANG=lang, CLAUDE_CODE_ENTRYPOINT="remote_cowork", CLAUDE_PLUGIN_ROOT=str(HOOKS.parent))
+                d = json.loads(r.stdout)
+                self.assertIn(tip, d["systemMessage"])
+                self.assertNotIn("route-setup", d["systemMessage"])
+                ctx = d["hookSpecificOutput"]["additionalContext"]
+                self.assertIn("`/chutora mode`", ctx)
+                self.assertNotIn("{{HUB}}", ctx)
+                self.assertNotIn("/chutora-hub", ctx)
+                self.assertNotIn("/chutora:chutora", ctx)
+
+    def test_plugin_mode_line_uses_namespaced_command(self):
+        d = json.loads(self.run_hook(plugin_root=HOOKS.parent).stdout)
+        self.assertIn("`/chutora:chutora mode`", d["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("輸入 /chutora:chutora 看狀態", d["systemMessage"])
 
     def test_plugin_root_uses_namespaced_command(self):
         r = self.run_hook(plugin_root=HOOKS.parent)
@@ -651,3 +673,23 @@ class SessionStartMemoryTest(SessionStartBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HubNameTest(unittest.TestCase):
+    """hooks 共用的入口指令名稱 compact.hub()。"""
+    def run_hub(self, **env):
+        e = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PLUGIN_ROOT")}
+        e.update(env)
+        r = subprocess.run([sys.executable, "-c", "import compact; print(compact.hub('ok x'), compact.hub(), sep='|')"],
+                           capture_output=True, text=True, env=e, cwd=str(HOOKS), timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def test_platform_names(self):
+        self.assertEqual(self.run_hub(), "/chutora ok x|/chutora")
+        self.assertEqual(self.run_hub(CLAUDE_PLUGIN_ROOT="/p"), "/chutora:chutora ok x|/chutora:chutora")
+        self.assertEqual(self.run_hub(CLAUDE_CODE_ENTRYPOINT="remote_cowork"), "/chutora ok x|/chutora")
+        self.assertEqual(self.run_hub(CLAUDE_CODE_ENTRYPOINT="remote_cowork_x", CLAUDE_PLUGIN_ROOT="/p"),
+                         "/chutora ok x|/chutora")
+        self.assertEqual(self.run_hub(CLAUDE_CODE_ENTRYPOINT="cli", CLAUDE_PLUGIN_ROOT="/p"), "/chutora:chutora ok x|/chutora:chutora")
+        self.assertEqual(self.run_hub(CLAUDE_PLUGIN_ROOT=""), "/chutora ok x|/chutora")

@@ -32,6 +32,10 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from redact import short  # noqa: E402
+try:
+    from compact import hub as _hub  # noqa: E402
+except Exception:  # pragma: no cover
+    _hub = lambda sub="": ("/chutora " + sub).rstrip()  # noqa: E731
 
 KEEP_ARCHIVES = 5
 STATE_SESS_CAP = 20
@@ -68,7 +72,7 @@ def privacy():
     try:
         with open(os.path.join(os.path.expanduser("~"), ".claude", "chutora", "observe-privacy")) as f:
             if f.read().strip().lower() == "strict":
-                return "strict", "/chutora observe privacy strict"
+                return "strict", _hub("observe privacy strict")
     except OSError:
         pass
     return "normal", ""

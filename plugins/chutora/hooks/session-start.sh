@@ -29,6 +29,11 @@ if [ -z "$L" ]; then
   loc="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
   case "$loc" in zh*|ZH*) L=zh ;; *) L=en ;; esac
 fi
+# 入口指令名稱（給使用者看）：外掛安裝（Cowork 除外）/chutora:chutora、其餘（Cowork、install.sh）/chutora
+COWORK=0
+case "${CLAUDE_CODE_ENTRYPOINT:-}" in remote_cowork*) COWORK=1 ;; esac
+if [ "$COWORK" != 1 ] && [ -n "${CLAUDE_PLUGIN_ROOT:-}" ]; then HUB=/chutora:chutora
+else HUB=/chutora; fi
 # 分工模式：~/.claude/chutora/mode（/chutora mode 寫入），預設 balanced
 MODE=$(head -c 16 "$CONF/mode" 2>/dev/null | tr -cd 'a-z')
 case "$MODE" in economy|balanced|quality) ;; *) MODE=balanced ;; esac
@@ -137,7 +142,7 @@ body() {
   HD=$(cd "$HERE" 2>/dev/null && pwd || echo "$HERE")
   if [ "$L" = en ] && [ -f "$HERE/guide.en.md" ]; then G="$HERE/guide.en.md"; else G="$HERE/guide.md"; fi
   sed "s|{{HOOKS}}|$HD|g" "$G" 2>/dev/null
-  [ -f "$HERE/modes/$MODE.$L.md" ] && { printf '\n'; cat "$HERE/modes/$MODE.$L.md"; }
+  [ -f "$HERE/modes/$MODE.$L.md" ] && { printf '\n'; sed "s|{{HUB}}|$HUB|g" "$HERE/modes/$MODE.$L.md"; }
   if unattended; then
     if [ "$L" = en ] && [ -f "$HERE/unattended.en.md" ]; then U="$HERE/unattended.en.md"; else U="$HERE/unattended.md"; fi
     [ -f "$U" ] && { printf '\n'; sed "s|{{HOOKS}}|$HD|g" "$U" 2>/dev/null; }
@@ -221,9 +226,17 @@ if [ ! -e "$DONE" ] && [ "$n" -lt 3 ]; then
   setup_prompt=1
   if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ]; then cmd="/chutora:route-setup"; else cmd="/route-setup"; fi
   if [ "$L" = en ]; then
-    msg="chutora is ready to use. Type /chutora to see the status and what it can do; for the full setup (status line, auto-compact threshold and more) run ${cmd}. Everything works without it; this tip shows at most 3 times."
+    if [ "$COWORK" = 1 ]; then
+      msg="chutora is ready to use. Type ${HUB} to see the status and what it can do. This tip shows at most 3 times."
+    else
+      msg="chutora is ready to use. Type ${HUB} to see the status and what it can do; for the full setup (status line, auto-compact threshold and more) run ${cmd}. Everything works without it; this tip shows at most 3 times."
+    fi
   else
-    msg="chutora 已可直接使用。輸入 /chutora 看狀態與功能；想要狀態列、自動壓縮門檻等完整設定，可輸入 ${cmd}；不設定也能正常使用，此提示最多出現 3 次。"
+    if [ "$COWORK" = 1 ]; then
+      msg="chutora 已可直接使用。輸入 ${HUB} 看狀態與功能；此提示最多出現 3 次。"
+    else
+      msg="chutora 已可直接使用。輸入 ${HUB} 看狀態與功能；想要狀態列、自動壓縮門檻等完整設定，可輸入 ${cmd}；不設定也能正常使用，此提示最多出現 3 次。"
+    fi
   fi
 fi
 

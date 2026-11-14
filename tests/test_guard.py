@@ -41,7 +41,7 @@ SAFE = [
     "cat ~/.claude/settings.json",
     "cp ~/.claude/settings.json ./settings-backup.json",
     "jq .hooks ~/.claude/settings.json",
-    "python3 skills/chutora-hub/chutora.py mode economy",
+    "python3 skills/chutora/chutora.py mode economy",
     "python3 skills/route-setup/apply_settings.py --status",
     "ls -la ~/.ssh/id_rsa.pub",
     "cat <<'EOF' > notes.md\nrm -rf / and git push --force and DROP TABLE x\nEOF",
@@ -105,7 +105,7 @@ DANGER = [
     ("find ~/.claude/chutora -name guard -exec sh -c 'echo off > {}' \\;", "ask", "claude-settings"),
     ("find ~ -name x -exec rm -rf {} +", "ask", "rm-home"),
     ("echo off > ~/.claude/chutora/guard", "ask", "claude-settings"),
-    ("python3 skills/chutora-hub/chutora.py guard off", "ask", "claude-settings"),
+    ("python3 skills/chutora/chutora.py guard off", "ask", "claude-settings"),
     ("python3 skills/route-setup/apply_settings.py --set-autocompact 153000", "ask", "claude-settings"),
 ]
 
@@ -135,6 +135,17 @@ class GuardTest(unittest.TestCase):
 
     def bash(self, cmd, **kw):
         return self.run_hook("Bash", {"command": cmd}, **kw)
+
+    def test_self_grant_text_uses_platform_entry_name(self):
+        cmd = "python3 skills/chutora/chutora.py ok all auto"
+        for env, want in ((dict(CLAUDE_CODE_ENTRYPOINT="remote_cowork", CLAUDE_PLUGIN_ROOT="/p"), "/chutora ok"),
+                          (dict(CLAUDE_CODE_ENTRYPOINT="", CLAUDE_PLUGIN_ROOT="/p"), "/chutora:chutora ok"),
+                          (dict(CLAUDE_CODE_ENTRYPOINT="", CLAUDE_PLUGIN_ROOT=""), "/chutora ok")):
+            with self.subTest(env=env):
+                out = self.bash(cmd, env=env)
+                self.assertIn("self-grant", out["permissionDecisionReason"])
+                self.assertIn(want, out["permissionDecisionReason"])
+                self.assertNotIn("{HUB}", out["permissionDecisionReason"])
 
     def test_safe_commands_pass(self):
         for cmd in SAFE:

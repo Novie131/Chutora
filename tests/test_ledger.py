@@ -12,7 +12,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 HOOKS = ROOT / "plugins" / "chutora" / "hooks"
-HUB = ROOT / "plugins" / "chutora" / "skills" / "chutora-hub" / "chutora.py"
+HUB = ROOT / "plugins" / "chutora" / "skills" / "chutora" / "chutora.py"
 TZ = datetime.timezone(datetime.timedelta(hours=8))
 NOW = datetime.datetime(2026, 11, 10, 12, 0, 0, tzinfo=TZ)
 
@@ -195,6 +195,7 @@ class LedgerCommandTest(unittest.TestCase):
     def env(self, lang="zh"):
         e = dict(os.environ, HOME=str(self.home), CLAUDE_PROJECT_DIR=str(self.proj), CHUTORA_LANG=lang)
         e.pop("CHUTORA_OBSERVE", None)
+        e.pop("CLAUDE_CODE_ENTRYPOINT", None)
         return e
 
     def run_hub(self, *args, lang="zh"):

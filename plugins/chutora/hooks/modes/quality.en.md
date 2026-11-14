@@ -1,4 +1,4 @@
-## Current mode: quality (switch with `/chutora mode`)
+## Current mode: quality (switch with `{{HUB}} mode`)
 
 - Escalate to worker-hard (with the failure report) after one worker failure; don't re-dispatch.
 - When a subagent reports done, review the key diff yourself before accepting.

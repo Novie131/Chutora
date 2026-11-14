@@ -33,9 +33,10 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 try:
-    from compact import lang
+    from compact import lang, hub
 except Exception:  # pragma: no cover
     lang = lambda: "en"  # noqa: E731
+    hub = lambda sub="": ("/chutora " + sub).rstrip()  # noqa: E731
 
 HOME = os.path.expanduser("~")
 # Cowork：使用者電腦上的 shell（mcp__remote-devices__device_bash）。它跑在使用者的 VM，不是這台機器，
@@ -64,7 +65,7 @@ RULES = {
     "kubectl-delete": ("ask", "kubectl delete（刪掉叢集資源）", "kubectl delete (deletes cluster resources)"),
     "claude-settings": ("ask", "修改 Claude Code 設定（settings.json）或 Chutora 設定", "changing Claude Code settings (settings.json) or Chutora settings"),
     "git-reset-hard": ("ask", "git reset --hard（未提交的修改會消失）", "git reset --hard (uncommitted changes are lost)"),
-    "self-grant": ("ask", "替自己開自動權限：/chutora ok … auto 或改寫 decisions.jsonl（要由使用者本人回覆）", "granting itself automatic permission: /chutora ok … auto or editing decisions.jsonl (the user must answer this personally)"),
+    "self-grant": ("ask", "替自己開自動權限：{HUB} ok … auto 或改寫 decisions.jsonl（要由使用者本人回覆）", "granting itself automatic permission: {HUB} ok … auto or editing decisions.jsonl (the user must answer this personally)"),
     "git-clean": ("ask", "git clean -f（刪掉未追蹤的檔案）", "git clean -f (deletes untracked files)"),
 }
 
@@ -929,7 +930,7 @@ def reason(decision, hits, user_hit, mode, bypass=False):
     en = lang() == "en"
     if bypass:  # 把被升級成 deny 的規則排在前面
         hits = [h for h in hits if h[0] in BYPASS_DENY] + [h for h in hits if h[0] not in BYPASS_DENY]
-    labels = [RULES[h[0]][2 if en else 1] + f" [{h[0]}]" for h in hits[:3]]
+    labels = [RULES[h[0]][2 if en else 1].replace("{HUB}", hub()) + f" [{h[0]}]" for h in hits[:3]]
     labels += [("your rule: " if en else "你的規則：") + line for _, line in user_hit[:2]]
     what = "; ".join(labels) if en else "；".join(labels)
     unattended = mode in ("bypassPermissions", "dontAsk")
@@ -1073,7 +1074,7 @@ if __name__ == "__main__":
     elif len(sys.argv) > 1 and sys.argv[1] == "--rules":
         off, extra, bad = user_rules()
         for rid, (d, zh, en) in RULES.items():
-            print(f"{rid}\t{d}\t{'off' if rid in off else 'on'}\t{en if lang() == 'en' else zh}")
+            print(f"{rid}\t{d}\t{'off' if rid in off else 'on'}\t{(en if lang() == 'en' else zh).replace('{HUB}', hub())}")
         for d, _, line in extra:
             print(f"user\t{d}\ton\t{line.strip()}")
         for line in bad:

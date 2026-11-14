@@ -24,9 +24,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 try:
-    from compact import lang
+    from compact import lang, hub
 except Exception:  # pragma: no cover
     lang = lambda: "en"  # noqa: E731
+    hub = lambda sub="": ("/chutora " + sub).rstrip()  # noqa: E731
 
 
 def conf_dir():
@@ -328,11 +329,11 @@ def note(stats, path):
                 f"{s['skipped']} lines (progress {s['progress']}, repeats {s['repeat']}, other {s['other']}"
                 f"{', similar warnings %d' % s['warn'] if s.get('warn') else ''}). "
                 f"Errors, warnings, summaries, the start and the end are kept. Full original: {path} "
-                f"(read it with the Read tool if you need anything omitted). Turn off with CHUTORA_TRIM=0 or /chutora trim off.]")
+                f"(read it with the Read tool if you need anything omitted). Turn off with CHUTORA_TRIM=0 or {hub('trim off')}.]")
     return (f"[Chutora 瘦身：原輸出 {s['orig_lines']} 行／{s['orig_chars']} 字元，略過 {s['skipped']} 行"
             f"（進度 {s['progress']}、重複 {s['repeat']}、其他 {s['other']}"
             f"{'、同類警告 %d' % s['warn'] if s.get('warn') else ''}），錯誤、警告、摘要、開頭與結尾都保留。"
-            f"完整原文：{path}（需要被略過的內容時用 Read 讀取）。可用 CHUTORA_TRIM=0 或 /chutora trim off 關閉。]")
+            f"完整原文：{path}（需要被略過的內容時用 Read 讀取）。可用 CHUTORA_TRIM=0 或 {hub('trim off')} 關閉。]")
 
 
 def process(data):

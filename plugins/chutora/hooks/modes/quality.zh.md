@@ -1,4 +1,4 @@
-## 目前模式：品質（`/chutora mode` 可切換）
+## 目前模式：品質（`{{HUB}} mode` 可切換）
 
 - worker 失敗一次就升級 worker-hard（附失敗報告），不重派。
 - 子 agent 回報完成後，親自看關鍵 diff 再採用。

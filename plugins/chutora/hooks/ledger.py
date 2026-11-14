@@ -26,6 +26,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+try:
+    from compact import hub
+except Exception:  # pragma: no cover
+    hub = lambda sub="": ("/chutora " + sub).rstrip()  # noqa: E731
 
 VERSION = 1
 DAYS = 7
@@ -266,8 +270,8 @@ def render(d, lng="zh", scope_all=False):
     scope = T("全部專案", "all projects") if scope_all else T("本專案", "this project")
     out = [T(f"Chutora 損益表（過去 {d['days']} 天，{scope}）", f"Chutora ledger (past {d['days']} days, {scope})")]
     if not d["sessions"]:
-        out.append(T("這段期間沒有觀察紀錄。觀察開著嗎？用 /chutora observe 查看。",
-                     "No observations in this period. Is observe on? Check with /chutora observe."))
+        out.append(T(f"這段期間沒有觀察紀錄。觀察開著嗎？用 {hub()} observe 查看。",
+                     f"No observations in this period. Is observe on? Check with {hub()} observe."))
         return "\n".join(out)
     pp = d["per_prompt"]
     out.append(T(f"規模：{_n(d['sessions'])} 個對話、{_n(d['prompts'])} 則提示、{_n(d['actions'])} 個動作",
