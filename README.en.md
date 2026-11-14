@@ -52,6 +52,13 @@ The Traditional Chinese docs are the primary version; this English version is a 
 
 **Works right after install**: two commands, no changes to your CLAUDE.md. Advanced setup asks one item at a time and backs up settings first; subagents must verify before reporting done and stop to ask you at forks.
 
+**Where it runs: built for Claude Code first, and it works in Cowork too.**
+
+| Layer | Includes | Claude Code (CLI / desktop / VS Code) | Cowork |
+|---|---|---|---|
+| Core | Tiered subagents, skills, hooks (danger guard, trimming, dedup; handoff snapshots are saved by a script in Code and written by Claude at wrap-up in Cowork) | Full | Works; settings last until the task ends, and memory lives in `claude-memory/` in a connected folder |
+| Add-ons (optional) | Status line, `agent-board` Flight Deck panel, Mac menu bar, `route-setup`, `toolprune`, ledger | Available | Not offered; Cowork currently has no surface that can draw a panel, the menu hides `route-setup` and `toolprune`, and the ledger points you to the CLI; the core works without them |
+
 ---
 
 <a name="demo"></a>
@@ -178,7 +185,7 @@ Misunderstanding the task and redoing it is the biggest token waste of all. A li
 |---|---|---|
 | Status-line limits and net saved | optional (once the status line is set up) | See "Usage status line" above; limits come from the data Claude Code passes to the status line and are shown only when it has a reading |
 | Mac menu bar | optional | A SwiftBar / xbar plugin showing Claude's and Codex's 5-hour and weekly limits in the menu bar; open it for reset times and last-turn tokens. Install with `bash install.sh --with-menubar`; details in [menubar/README.md](menubar/README.md) (Chinese) |
-| Flight Deck "limits" area | optional (`agent-board`) | The panel shows 5-hour / weekly usage, reset times and last-turn tokens; Cowork runs in the cloud, so the panel is the only place there |
+| Flight Deck "limits" area | optional (`agent-board`) | The panel shows 5-hour / weekly usage, reset times and last-turn tokens; shown in Claude Code only (Cowork currently cannot draw the panel) |
 
 Limits: the per-model Opus / Sonnet weekly split is not available to plugins, so it is not shown; the fixed overhead (SessionStart injection plus skills / agents descriptions) is counted into "net", so net saved≈ can be negative.
 

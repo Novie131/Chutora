@@ -197,6 +197,9 @@ class HubPlatformTest(HubTest):
         self.assertIn("直接說「調整 harness」", out)
         self.assertNotIn("/chutora:", out)
         self.assertIn("Cowork：每個 task 從新環境開始", out)
+        # Cowork 沒有可畫 mod 面板的畫面（$.ui.open 回 no-surface），總覽不能說面板會顯示狀態
+        self.assertNotIn("駕駛艙", out)
+        self.assertNotIn("面板", out)
 
     def test_task_only_tag_merges_into_trailing_parenthesis(self):
         import importlib.util
@@ -218,6 +221,7 @@ class HubPlatformTest(HubTest):
         self.assertIn("(this task only)", out)
         self.assertIn("just say “hand off”", out)
         self.assertNotIn("route-setup", out)
+        self.assertNotIn("panel", out)
 
     def test_cowork_entrypoint_prefix_only(self):
         for ep in ("cli", "claude-vscode", "sdk-cli"):

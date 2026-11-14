@@ -325,8 +325,8 @@ def status():
     zh_m, en_m = MODE_NAMES[mode]
     print(T("Chutora 狀態", "Chutora status"))
     if is_cowork():
-        print(T("Cowork：每個 task 從新環境開始，這裡切的設定只到這個 task 結束；右側駕駛艙面板會顯示目前狀態。",
-                "Cowork: every task starts from a fresh environment, so settings changed here last only until this task ends; the cockpit panel on the right shows the current state."))
+        print(T("Cowork：每個 task 從新環境開始，這裡切的設定只到這個 task 結束。",
+                "Cowork: every task starts from a fresh environment, so settings changed here last only until this task ends."))
     print(T(f"- 版本：{version()}（{install_kind()}）", f"- Version: {version()} ({install_kind()})"))
     print(T(f"- 模式：{zh_m}（{mode}）", f"- Mode: {en_m}"))
     print(T("- 語言：中文", "- Language: English"))

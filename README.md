@@ -52,6 +52,13 @@
 
 **裝完就能用**：兩行指令，不用改你的 CLAUDE.md。進階設定一次只問一項，改設定前先備份；子 agent 回報完成前必須驗證，遇到岔路會停下來問你。
 
+**適用平台：以 Claude Code 為主場，Cowork 也能用。**
+
+| 層 | 包含 | Claude Code（CLI／桌面版／VS Code） | Cowork |
+|---|---|---|---|
+| 核心 | 子 agent 分層派工、skills、hook（危險守門、瘦身、去重；交接快照在 Code 由腳本自動存，在 Cowork 由 Claude 收尾時寫） | 完整 | 可用；設定只到這個 task 結束，記憶放在已連接資料夾的 `claude-memory/` |
+| 加強包（選裝） | 狀態列、`agent-board` 駕駛艙面板、Mac 選單列、`route-setup`、`toolprune`、損益表 | 可用 | 不提供；Cowork 目前沒有可畫面板的畫面，選單會隱藏 `route-setup`、`toolprune`，損益表會提示改用 CLI；不裝不影響核心 |
+
 ---
 
 <a name="demo"></a>
@@ -178,7 +185,7 @@
 |---|---|---|
 | 狀態列額度與淨省 | 選裝（設好狀態列後） | 見上方「用量狀態列」；額度讀自 Claude Code 傳給狀態列的資料，有讀數才顯示 |
 | Mac 選單列 | 選裝 | SwiftBar／xbar 外掛，在選單列顯示 Claude 與 Codex 的 5 小時、每週額度，點開看重置時間與上一輪 token。`bash install.sh --with-menubar` 安裝，細節見 [menubar/README.md](menubar/README.md) |
-| 駕駛艙「額度」區 | 選裝（`agent-board`） | 面板裡顯示 5 小時／每週用量、重置時間與上一輪 token；Cowork 在雲端，只能看面板 |
+| 駕駛艙「額度」區 | 選裝（`agent-board`） | 面板裡顯示 5 小時／每週用量、重置時間與上一輪 token；只在 Claude Code 顯示（Cowork 目前畫不出面板） |
 
 限制：Opus／Sonnet 分項額度外掛拿不到，所以不顯示；固定開銷（SessionStart 注入加 skills／agents 描述）會被計入「淨」，所以淨省≈ 可能是負值。
 
