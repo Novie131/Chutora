@@ -88,6 +88,29 @@ class DetectLangTest(LangBase):
         self.assertEqual(self.note("好"), "zh")
         self.assertEqual(self.note("yes please do it"), "zh")  # 不到 20 個拉丁字母：維持原判斷
 
+    def test_one_canned_english_prompt_does_not_flip(self):
+        zh = "請幫我看一下這個函式為什麼會失敗，謝謝"
+        canned = "Commit the working tree changes with a sensible message."
+        pend = self.home / ".claude" / "chutora" / "lang-detected.pending"
+        self.note(zh)
+        self.assertEqual(self.note(canned), "zh")  # 一則英文只記候選
+        self.assertEqual(self.detected(), "zh")
+        self.assertTrue(pend.exists())
+        self.assertEqual(self.note(zh), "zh")  # 中間插一則中文 → 候選清掉
+        self.assertFalse(pend.exists())
+        self.assertEqual(self.note(canned), "zh")
+        self.assertEqual(self.note("Please look at why this function fails on empty input"), "en")  # 連續兩則才切
+        self.assertEqual(self.detected(), "en")
+        self.assertFalse(pend.exists())
+        self.assertEqual(self.note(zh), "en")  # 反方向一樣要兩則
+        self.assertEqual(self.note(zh), "zh")
+
+    def test_short_prompt_keeps_pending(self):
+        self.note("請幫我看一下這個函式為什麼會失敗，謝謝")
+        self.note("Please look at why this function fails on empty input")
+        self.assertEqual(self.note("ok"), "zh")  # 太短不算數，也不清候選
+        self.assertEqual(self.note("Please look at why this function fails on empty input"), "en")
+
     def test_urls_and_code_are_ignored(self):
         text = "請看 https://example.com/a/very/long/path/with/many/letters\n```python\n" + "def foo(): return 1\n" * 10 + "```\n謝謝你的協助喔"
         self.assertEqual(self.note(text), "zh")

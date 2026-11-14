@@ -80,24 +80,44 @@ def detected_path():
     return os.path.join(os.path.expanduser("~"), ".claude", "chutora", "lang-detected")
 
 
+def _write_atomic(p, text):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p + ".tmp", "w") as f:
+        f.write(text)
+    os.replace(p + ".tmp", p)
+
+
+def _read_strip(p):
+    try:
+        with open(p) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
 def note_prompt_lang(text):
-    """UserPromptSubmit 時呼叫：偵測得出來就寫進 ~/.claude/chutora/lang-detected（zh／en）；沒變就不寫。
+    """UserPromptSubmit 時呼叫：偵測得出來就更新 ~/.claude/chutora/lang-detected（zh／en），回傳目前記錄的值。
+    第一次偵測直接寫入；已有值時要「連續兩則」都是另一種語言才切換（候選先記在 lang-detected.pending），
+    避免一則英文罐頭提示（例如 App 的 commit 按鈕送出的「Commit the working tree changes…」）
+    或偶爾貼上的英文就把全機的語言翻掉。同語言的提示會清掉候選。
     不輸出任何東西，任何錯誤都安靜結束。"""
     try:
         got = detect_lang(text)
         if not got:
             return None
         p = detected_path()
-        try:
-            with open(p) as f:
-                if f.read().strip() == got:
-                    return got
-        except OSError:
-            pass
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p + ".tmp", "w") as f:
-            f.write(got + "\n")
-        os.replace(p + ".tmp", p)
+        pend = p + ".pending"
+        cur = _read_strip(p)
+        if cur == got:
+            if os.path.exists(pend):
+                os.remove(pend)
+            return got
+        if cur in ("zh", "en") and _read_strip(pend) != got:
+            _write_atomic(pend, got + "\n")
+            return cur
+        _write_atomic(p, got + "\n")
+        if os.path.exists(pend):
+            os.remove(pend)
         return got
     except Exception:
         return None
