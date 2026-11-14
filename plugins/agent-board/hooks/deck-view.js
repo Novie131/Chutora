@@ -196,6 +196,15 @@ export function renderDeck(el, ctx) {
     ].filter(Boolean)))
   }
 
+  // Chutora 狀態：一到兩行，Cowork 多一行小字（沒裝 chutora 時 ctx.chutora 為 null）
+  if (ctx.chutora) {
+    parts.push(section('s-chutora', [
+      label(ctx.chutora.title),
+      ...ctx.chutora.lines.map((s, i) => Text({ key: 'cs' + i, wrap: 'truncate-end', children: [s] })),
+      ctx.chutora.note ? Text({ key: 'cs-note', dimColor: true, size: 'caption', children: [ctx.chutora.note] }) : null,
+    ].filter(Boolean)))
+  }
+
   if (subagentSection) parts.push(section('s-sub', subagentSection))
   if (footer) parts.push(footer)
   return Box({ flexDirection: 'column', gap: graphic ? 1 : 0, padding: graphic ? 1 : 0, backgroundColor: graphic ? COLORS.bg : undefined, children: parts })

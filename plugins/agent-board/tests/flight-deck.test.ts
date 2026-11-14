@@ -226,3 +226,102 @@ test('額度寫檔失敗時安靜略過，且檔案較新時不覆蓋', async ($
   await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
   expect(writes.length).toBe(0)
 })
+
+// ---- Chutora 狀態區 ----
+import { buildStatus, statusText, parseMode, toggleOn, isCowork } from '../hooks/chutora-status.js'
+
+async function chutoraPane($: any, on: any, opts: { env?: Record<string, string>; files?: Record<string, string> | null; lang?: string }) {
+  const files = opts.files
+  mock.clock(on, { now: T0 })
+  mock.env(on, { HOME: '/home/u', ...(opts.lang ? { CHUTORA_LANG: opts.lang } : {}), ...(opts.env || {}) })
+  on('session.start', () => ({ cwd: '/work' }))
+  on('command.register', () => ({ value: undefined }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.panes', () => ({ value: [] }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: {}, rateLimits: [] } }))
+  on('fs.exists', (_$: any, e: any) => ({ value: !!files && e.path === '/home/u/.claude/chutora' }))
+  on('fs.read', (_$: any, e: any) => {
+    const name = String(e.path).replace('/home/u/.claude/chutora/', '')
+    if (files && name in files) return { value: files[name] }
+    throw new Error('ENOENT')
+  })
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  return $.ui.mount({
+    plugin: 'agent-board', component: 'Pane', requestId: 'agent-board', surface: 'terminal',
+    viewport: { columns: 100, rows: 40 },
+    props: { title: '駕駛艙', isFocused: true, bodyColumns: 70, placement: 'inline', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  } as any)
+}
+
+test('Chutora 狀態純邏輯：讀值規則與 chutora.py 一致', async () => {
+  expect(parseMode('Quality\n')).toBe('balanced') // 大寫被去掉 → 空 → balanced
+  expect(parseMode(' quality\n')).toBe('quality')
+  expect(parseMode('eco-nomy')).toBe('economy')
+  expect(parseMode('nonsense')).toBe('balanced')
+  expect(toggleOn(' 0 ', '')).toBe(false)
+  expect(toggleOn('1', ' OFF \n')).toBe(false)
+  expect(toggleOn(undefined, 'on')).toBe(true)
+  expect(toggleOn('', '')).toBe(true)
+  expect(isCowork('remote_cowork_desktop')).toBe(true)
+  expect(isCowork('cli')).toBe(false)
+  expect(isCowork(undefined)).toBe(false)
+  expect(buildStatus({ installed: false, modeText: 'quality', env: {}, files: {}, lang: 'zh' })).toBe(null)
+  expect(statusText(null, true, 'zh')).toBe(null)
+})
+
+test('Chutora 狀態區：預設值（有目錄、沒有任何檔案）', async ($, on) => {
+  const ui = await chutoraPane($, on, { files: {} })
+  expect(await ui.find({ type: 'Text', text: /^Chutora 狀態$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^模式 平衡・語言 中文$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^瘦身 開・去重 開・MCP 瘦身 開・守門 開・觀察紀錄 開$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Cowork/ })).toBeUndefined()
+})
+
+test('Chutora 狀態區：trim 檔為 off → 瘦身關', async ($, on) => {
+  const ui = await chutoraPane($, on, { files: { trim: 'off\n' } })
+  expect(await ui.find({ type: 'Text', text: /^瘦身 關・去重 開・/ })).toBeDefined()
+})
+
+test('Chutora 狀態區：CHUTORA_GUARD=0 → 守門關（沒有目錄也顯示）', async ($, on) => {
+  const ui = await chutoraPane($, on, { files: null, env: { CHUTORA_GUARD: '0' } })
+  expect(await ui.find({ type: 'Text', text: /守門 關・觀察紀錄 開$/ })).toBeDefined()
+})
+
+test('Chutora 狀態區：mode 檔為 quality（英文）', async ($, on) => {
+  const ui = await chutoraPane($, on, { files: { mode: 'quality\n' }, lang: 'en' })
+  expect(await ui.find({ type: 'Text', text: /^Chutora status$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Mode quality · Language English$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^trim on · dedup on · mcp-trim on · guard on · observe on$/ })).toBeDefined()
+})
+
+test('Chutora 狀態區：Cowork 才有提示行（中文）', async ($, on) => {
+  const ui = await chutoraPane($, on, { files: {}, env: { CLAUDE_CODE_ENTRYPOINT: 'remote_cowork_desktop' } })
+  expect(await ui.find({ type: 'Text', text: /^Cowork：這些設定只到這個 task 結束$/ })).toBeDefined()
+})
+
+test('Chutora 狀態區：Cowork 提示行（英文）；非 Cowork 沒有', async ($, on) => {
+  const ui = await chutoraPane($, on, { files: {}, lang: 'en', env: { CLAUDE_CODE_ENTRYPOINT: 'remote_cowork_x' } })
+  expect(await ui.find({ type: 'Text', text: /^Cowork: these settings last until this task ends$/ })).toBeDefined()
+  expect(statusText(buildStatus({ installed: true, modeText: '', env: {}, files: {}, lang: 'en' }), false, 'en')?.note).toBe(null)
+})
+
+test('Chutora 狀態區：非 Cowork（cli）沒有提示行', async ($, on) => {
+  const ui = await chutoraPane($, on, { files: {}, env: { CLAUDE_CODE_ENTRYPOINT: 'cli' } })
+  expect(await ui.find({ type: 'Text', text: /^模式 / })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Cowork/ })).toBeUndefined()
+})
+
+test('Chutora 狀態區：沒裝 chutora（沒有目錄、沒有 CHUTORA_ 環境變數）整區不顯示', async ($, on) => {
+  const ui = await chutoraPane($, on, { files: null })
+  expect(await ui.find({ type: 'Text', text: /Chutora 狀態/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^模式 / })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^駕駛艙$/ })).toBeDefined() // 面板其他部分照常
+})
+
+test('Chutora 狀態區：面板縮小時不顯示', async ($, on) => {
+  const ui = await chutoraPane($, on, { files: {} })
+  await ui.press({ key: 'collapse' })
+  expect(await ui.find({ type: 'Text', text: /^模式 / })).toBeUndefined()
+})

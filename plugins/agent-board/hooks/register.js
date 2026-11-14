@@ -15,6 +15,7 @@ import {
 } from './board-logic.js'
 import { newDeck, callStart, callEnd, addUsage, runningCount, family, applyMeasure, recordTurn, mergeUsageFile } from './deck-logic.js'
 import { renderDeck, DECK_LABELS } from './deck-view.js'
+import { buildStatus, isCowork, statusText, TOGGLE_DEFS } from './chutora-status.js'
 
 const PANE = 'agent-board'
 const paneTitle = () => (lang === 'en' ? 'Flight Deck' : '駕駛艙')
@@ -44,6 +45,10 @@ let mainModel = ''
 let savedTokens = 0
 let savedReadAt = 0
 let redrawPending = false
+// Chutora 狀態區：null＝沒裝 chutora（不顯示）
+let chutoraStatus = null
+let chutoraCowork = false
+let chutoraReadAt = -Infinity
 
 // 重繪節流：連續的工具呼叫最多每 250ms 重畫一次
 function redraw($) {
@@ -98,6 +103,49 @@ async function readSaved($) {
   }
 }
 
+// Chutora 開關狀態（模式、語言、開關），最多每 5 秒讀一次；任何錯誤都安靜略過（保留上一次的值）
+async function readChutora($) {
+  try {
+    const now = await $.clock.now()
+    if (now - chutoraReadAt < 5000) return
+    chutoraReadAt = now
+    const home = await $.env.get('HOME')
+    const envs = {
+      trim: await $.env.get('CHUTORA_TRIM'),
+      dedup: await $.env.get('CHUTORA_DEDUP'),
+      'mcp-trim': await $.env.get('CHUTORA_MCP_TRIM'),
+      guard: await $.env.get('CHUTORA_GUARD'),
+      observe: await $.env.get('CHUTORA_OBSERVE'),
+    }
+    const anyEnv = Object.values(envs).some((v) => v !== undefined) ||
+      (await $.env.get('CHUTORA_LANG')) !== undefined || (await $.env.get('CHUTORA_MODE')) !== undefined
+    let installed = anyEnv
+    if (home) {
+      try {
+        if (await $.fs.exists(home + '/.claude/chutora')) installed = true
+      } catch (err) {
+        // 查不到目錄就當沒有
+      }
+    }
+    const readConf = async (name) => {
+      if (!home) return ''
+      try {
+        const v = await $.fs.read(home + '/.claude/chutora/' + name)
+        return typeof v === 'string' ? v : ''
+      } catch (err) {
+        return ''
+      }
+    }
+    const files = {}
+    if (installed) for (const d of TOGGLE_DEFS) files[d[0]] = await readConf(d[1])
+    const modeText = installed ? await readConf('mode') : ''
+    chutoraCowork = isCowork(await $.env.get('CLAUDE_CODE_ENTRYPOINT'))
+    chutoraStatus = buildStatus({ installed, modeText, env: envs, files, lang })
+  } catch (err) {
+    // 讀不到就維持上一次的狀態
+  }
+}
+
 // 額度讀數：記進駕駛艙；本機時順便寫進 ~/.claude/chutora/usage.json（source claude-mod，只在較新時覆蓋，其他欄位保留）。
 // 任何一步失敗都安靜略過，不能影響對話。
 async function takeLimits($, rateLimits) {
@@ -144,6 +192,7 @@ async function refresh($) {
   agents = await $.agent.list()
   nowMs = await $.clock.now()
   await readSaved($)
+  await readChutora($)
   // 第一次看到不再進行中的 agent 時記下結束時間，之後經過時間就不再增加
   for (const a of agents) {
     const m = metaByAgent.get(a.id)
@@ -341,6 +390,7 @@ export function register(on, options) {
       })
     }
 
+    await readChutora($)
     const columns = e.props && e.props.bodyColumns
     const rows = sortAgents(agents).flatMap((a) =>
       layoutRow(
@@ -369,6 +419,7 @@ export function register(on, options) {
     return renderDeck(el, {
       deck, now: nowMs || (await $.clock.now()), lang, surface: e.surface, columns, rawMode, showRead, mainModel,
       savedTokens, subagentSection, footer,
+      chutora: statusText(chutoraStatus, chutoraCowork, lang),
       toggleRead: () => { showRead = !showRead; $.ui.invalidate('ui.render') },
     })
   })
