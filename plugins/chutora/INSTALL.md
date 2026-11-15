@@ -149,19 +149,19 @@ claude update
 
 ## 主對話模型要另外設
 
-**plugin 只定義 subagent,不會改你主對話的模型。** 分層架構的第一層要自己開:
+**plugin 只定義 subagent,不會改你主對話的模型。** 日常開發建議用 Sonnet:
 
 ```
-/model opus
+/model sonnet
 ```
 
 或寫進 `~/.claude/settings.json`:
 
 ```json
-{ "model": "opus" }
+{ "model": "sonnet" }
 ```
 
-沒設的話,主對話會用你原本的預設模型,派工判斷的品質會下降。
+需求模糊、要做架構取捨或卡關很久時,用 `/model opus` 切過去,做完切回。作者實測 Sonnet 主對話比 Opus 便宜 53～63%,驗收結果相同;測試條件與限制見 docs/faq.md。
 
 ---
 

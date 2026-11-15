@@ -149,19 +149,19 @@ Also, `memory` depends on auto memory. If you disabled `autoMemoryEnabled` or se
 
 ## Set the main conversation model separately
 
-**The plugin only defines subagents; it does not change your main conversation model.** You need to turn on the first tier yourself:
+**The plugin only defines subagents; it does not change your main conversation model.** For everyday development Sonnet is recommended:
 
 ```
-/model opus
+/model sonnet
 ```
 
 Or put it in `~/.claude/settings.json`:
 
 ```json
-{ "model": "opus" }
+{ "model": "sonnet" }
 ```
 
-If you do not set it, the main conversation uses your existing default model, and the quality of delegation decisions drops.
+Switch with `/model opus` when the requirements are vague, you face an architecture trade-off, or you have been stuck for a long time, then switch back. In the author's measurements a Sonnet main conversation cost 53-63% less than Opus with the same check results; see docs/faq.en.md for the test conditions and limits.
 
 ---
 

@@ -1,6 +1,6 @@
 ## Current mode: economy (switch with `{{HUB}} mode`)
 
-- Delegate eagerly: reading over 3 files, images or long output goes to bulk or Explore; even small changes go to worker whole, and you only review.
+- Reading over 3 files, images or long output goes to bulk or Explore; make small changes yourself (handing them whole to worker measured costlier).
 - When worker fails, re-dispatch once with more context; escalate to worker-hard only if it fails again.
 - Verify with the relevant tests only.
 - Noisy-output trimming threshold is lower (over 3000 characters or 80 lines).

@@ -200,10 +200,10 @@ Limits: the per-model Opus / Sonnet weekly split is not available to plugins, so
 ```
 /plugin install chutora --marketplace Novie131/chutora
 /reload-plugins
-/model opus
+/model sonnet
 ```
 
-(Claude Code 2.1.275 and earlier: first `/plugin marketplace add Novie131/chutora`, then `/plugin install chutora@chutora`. To install without the marketplace, see [Other ways to install](docs/advanced.en.md#install). Opus is recommended for the main conversation; the plugin never changes it for you.)
+(Claude Code 2.1.275 and earlier: first `/plugin marketplace add Novie131/chutora`, then `/plugin install chutora@chutora`. To install without the marketplace, see [Other ways to install](docs/advanced.en.md#install). For everyday work Sonnet is recommended for the main conversation, with `/model opus` for hard problems; see the [FAQ](docs/faq.en.md) for the measurements. The plugin never changes it for you.)
 
 > **Version requirement**: two decision-engine features, the suggestion added next to a multiple-choice question based on your past choices and the "nobody is watching" detection, were verified on Claude Code **2.1.319**. Older versions may not support them; nothing breaks, you just get no suggestion, or unattended runs are not detected. Everything else works as before. Updating to 2.1.319 or later is recommended.
 
@@ -233,7 +233,7 @@ The main conversation decides whether to delegate: "do what we just discussed" g
 
 ```mermaid
 flowchart LR
-  U([You]) --> O{{"Main conversation · Opus<br/>understands, decides, delegates"}}
+  U([You]) --> O{{"Main conversation · Sonnet / Opus<br/>understands, decides, delegates"}}
   O --> W["worker · Sonnet<br/>implements, verifies before reporting"]
   W -. escalate on failure .-> WH["worker-hard · Sonnet"]
   O --> B["bulk · Haiku<br/>heavy reading, returns conclusions"]

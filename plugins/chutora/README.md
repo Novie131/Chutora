@@ -1,6 +1,6 @@
 # chutora
 
-分層委派:**主對話用 Opus 思考,執行派給 Sonnet,檢索與大量讀取交給 Haiku**;再加上自動交接快照、用量儀表與交接筆記,讓主對話可以放心保持短。
+分層委派:**主對話理解、判斷並直接做方向明確的事(日常用 Sonnet,難題切 Opus),檢索與大量讀取交給 Haiku,大改動才派 worker 隔離 context**;再加上自動交接快照、用量儀表與交接筆記,讓主對話可以放心保持短。
 
 ---
 
@@ -13,9 +13,9 @@
 所以正確的形狀是反過來的:
 
 ```
-你 ──► 主對話(Opus)  ← 永遠是大門,負責理解與判斷
+你 ──► 主對話(Sonnet/Opus)  ← 永遠是大門,負責理解與判斷
             │
-            ├──► worker(Sonnet medium)  ← 方向已定、動手做的事
+            ├──► worker(Sonnet medium)  ← 大改動、要隔離 context 的實作
             │      └► worker-hard(Sonnet high) ← worker 失敗後的升級
             ├──► bulk(Haiku)              ← 大量讀取只要結論:圖片、長 log、網頁
             ├──► librarian(Haiku)         ← 查知識庫。唯讀,讀得廣回得精
@@ -63,21 +63,23 @@ cp skills/route-setup/templates/Explore.md ~/.claude/agents/Explore.md   # 或 b
 
 已經有自己的 `Explore.md` 就不用做。
 
-### 2. 把主對話設成 Opus
+### 2. 設定主對話模型
 
 ```
-/model opus
+/model sonnet
 ```
 
 或寫進 settings.json:
 
 ```json
-{ "model": "opus" }
+{ "model": "sonnet" }
 ```
 
-**替代選項:`opusplan`。** 規劃模式用 Opus、離開後自動切 Sonnet。省錢,但代價是只有在你手動進入規劃模式(Shift+Tab)時才會用到 Opus——一般對話就吃不到 Opus 的判斷力,委派品質會下降。
+需求模糊、要做架構取捨或卡關很久時,用 `/model opus` 切過去,做完切回。
 
-建議:先用 `opus` 跑一陣子,覺得成本有感再換 `opusplan`。
+作者 2026-11 用合成專案實測（每組 2 次，每次都是同一個對話連續多輪）：方向明確的 5 輪任務，Sonnet 主對話比 Opus 便宜 53%；含誤導假設、新舊規格衝突、相容性陷阱的 4 輪任務，便宜 63%、快約 2 倍。兩邊都通過全部驗收（包括事先藏起來的測試），也都主動指出使用者的錯誤假設。長時間除錯和大型架構設計沒測過，Opus 如果有優勢，最可能在那裡。
+
+**替代選項:`opusplan`。** 規劃模式(Shift+Tab)用 Opus、離開後自動切 Sonnet,等於把「難題切 Opus」綁在規劃模式上。作者 2026-11 用同一份難任務實測(每題先規劃再執行,每組 2 次):平均 $0.687,比 Opus 從頭做到尾($0.575)還貴 19%,是 Sonnet 自己做($0.215)的 3 倍,驗收一樣全過。原因是換模型後提示快取不共用,Sonnet 接手時要重寫快取、重讀檔案。不建議。
 
 ### 3. 初始化記憶
 

@@ -12,10 +12,14 @@ Installing the plugin doesn't touch `settings.json`. Only `/chutora:route-setup`
 `/rewind` saves a checkpoint before each message you send and can restore files the main conversation changed with its editing tools. The official docs name two exceptions: files changed by subagents and files changed by Bash commands are not restored. Chutora hands implementation to the worker subagent, so for now use git for those; the "stuck rescue" on the roadmap will cover this gap.
 
 **Does the main conversation have to be Opus?**
-It's recommended, because the main conversation plans, decides and reviews, and the quality of delegation depends on it. Other models work too, but judgment may be weaker.
+No. For everyday development, run the main conversation on Sonnet (`/model sonnet`); switch with `/model opus` when the requirements are vague, you face an architecture trade-off, or you have been stuck for a long time, then switch back.
+
+The author measured this in 2026-11 on synthetic projects (2 runs per arm, each run one conversation over several turns): on a 5-turn task with a clear direction, a Sonnet main conversation cost 53% less than Opus; on a 4-turn task with a misleading hypothesis, conflicting old and new spec sections and a compatibility trap, 63% less and about 2x faster. Both passed every check (including hidden tests) and both pointed out the user's wrong hypothesis. Long debugging sessions and large architecture work were not tested; if Opus has an edge, that is the most likely place. The same hard task was also run with two "Opus plans, Sonnet does" setups, and both cost more: `opusplan` (plan, then execute, for each task) cost 19% more because the prompt cache is not shared across models; Opus with forced delegation cost 62% more, took 1.7x as long, and in one run stopped to wait for an answer without finishing.
+
+With a Sonnet main conversation, worker is also Sonnet, so delegating to it no longer saves on model price, only on context; bulk and librarian run on Haiku and are still cheaper.
 
 **Why does the main conversation sometimes do the work itself instead of delegating?**
-Delegation matches the agents' descriptions and isn't guaranteed; also, small well-defined tasks are cheaper to do directly, on purpose. To be sure, name the agent with `@agent-chutora:worker`.
+Delegation matches the agents' descriptions and isn't guaranteed; also, small well-defined tasks are cheaper to do directly, on purpose. The author measured forcing every task through delegation: quality did not improve and it cost 29-62% more than the main conversation doing the work itself. To be sure, name the agent with `@agent-chutora:worker`.
 
 **Does economy mode make results worse?**
 It can: it narrows verification and the main conversation looks at less. Use balanced or quality for important work.

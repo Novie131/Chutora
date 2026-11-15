@@ -13,7 +13,7 @@ After using Claude Code for a while, two things tend to happen:
 - **It gets expensive**: the main conversation's Opus does everything itself, including reading long logs, looking through piles of screenshots, and editing dozens of files. Most of that work is fine on a cheaper model.
 - **Conversations keep growing**: every message and every file read is sent to the model again on every later turn. Late in a long conversation, most of what you pay for is re-reading old content. Measured on one heavy user across 21 sessions, the median context per main-conversation call was about 240k tokens.
 
-This plugin works like a lead running a team: the lead (Opus) listens, thinks it through, and decides who gets the work; the hands-on work goes to team members (Sonnet, Haiku), who finish it at their own desks and hand back only the conclusion, so the lead's desk stays clean. When the desk is nearly full, the lead writes a handoff note, clears the desk, and continues from the note.
+This plugin works like a lead running a team: the lead (the main conversation) listens, thinks it through, and decides who gets the work; the hands-on work goes to team members (Sonnet, Haiku), who finish it at their own desks and hand back only the conclusion, so the lead's desk stays clean. When the desk is nearly full, the lead writes a handoff note, clears the desk, and continues from the note.
 
 **Good fit**: you already use Claude Code for multi-step work (changing code, reading logs, looking things up) and want to save money or keep long conversations under control. If you only ask the occasional one-off question, the benefit of delegation is small.
 
@@ -27,7 +27,7 @@ Just talk normally; the main conversation decides whether to delegate:
 
 | You say | Who handles it |
 |---|---|
-| "Help me think through how to do this" | The main conversation (Opus) thinks it through itself |
+| "Help me think through how to do this" | The main conversation thinks it through itself (for hard problems, `/model opus` first) |
 | "Do what we just discussed" | worker (Sonnet) does it, verifying before reporting back |
 | "Check these 18 screenshots for layout breakage", "Why did this log fail" | bulk (Haiku) reads it all and returns only the conclusion |
 | "Did I note anything about X before?" | librarian (Haiku) searches memory and cites where it found things |
