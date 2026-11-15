@@ -41,7 +41,15 @@ export function renderDeck(el, ctx) {
   const t = L[lang] || L.zh
   const graphic = surface !== 'terminal' && typeof Svg === 'function'
   const cols = typeof columns === 'number' && columns > 0 ? columns : 60
-  const px = Math.max(220, Math.min(520, Math.round(cols * 7.2)))
+  // 窄面板（桌面版側欄常在 30 欄上下）：統計卡改直排、長條不給固定寬，交給容器縮放
+  const narrow = cols < 44
+  // 統計卡三張並排至少要 56 欄，否則說明文字被擠成兩三行
+  const stackStats = cols < 56
+  // 長條：不指定寬度時 Svg 取 SVG 自身寬度、上限是容器寬，所以畫得比任何面板都寬（BAR），讓它被夾成剛好填滿容器
+  //（SVG 已設 preserveAspectRatio="none"，高度固定）
+  const BAR = 2400
+  const fluid = (key, source, alt, height) => Box({ key: key + '-w', flexGrow: 1, flexShrink: 1, minWidth: 0, children: [Svg({ key, source, alt, height })] })
+  const keep = (key, children) => Box({ key, flexDirection: 'row', alignItems: 'center', gap: 1, flexShrink: 0, children })
   const cur = currentEvent(deck)
   const active = runningCount(deck) > 0
   const prog = todoProgress(deck)
@@ -52,15 +60,19 @@ export function renderDeck(el, ctx) {
   // 頂端
   const elapsedAll = deck.started !== undefined ? formatElapsed(now - deck.started) : ''
   const header = Box({
-    key: 'hd', flexDirection: 'row', alignItems: 'center', gap: 1,
+    key: 'hd', flexDirection: 'row', alignItems: 'center', columnGap: 1, flexWrap: 'wrap',
     children: [
-      graphic ? Svg({ key: 'logo', source: iconSvg('chute', 22), alt: 'Chutora', width: 22, height: 22 }) : Text({ color: COLORS.orange, children: ['▲'] }),
-      Text({ bold: true, weight: 'bold', size: 'heading', children: [t.title] }),
-      lang === 'zh' ? Text({ dimColor: true, size: 'caption', children: ['Flight Deck'] }) : null,
+      keep('hd-l', [
+        graphic ? Svg({ key: 'logo', source: iconSvg('chute', 22), alt: 'Chutora', width: 22, height: 22 }) : Text({ color: COLORS.orange, children: ['▲'] }),
+        Text({ bold: true, weight: 'bold', size: 'heading', children: [t.title] }),
+        lang === 'zh' && !narrow ? Text({ dimColor: true, size: 'caption', children: ['Flight Deck'] }) : null,
+      ].filter(Boolean)),
       Box({ flexGrow: 1, children: [] }),
-      graphic ? Svg({ key: 'dot', source: liveDotSvg(active), alt: active ? t.live : t.idle, width: 14, height: 14 }) : Text({ color: active ? COLORS.ok : COLORS.mute, children: ['■'] }),
-      Text({ color: active ? COLORS.ok : COLORS.mute, mono: true, children: [(active ? t.live : t.idle) + (elapsedAll ? ' ' + elapsedAll : '')] }),
-    ].filter(Boolean),
+      keep('hd-r', [
+        graphic ? Svg({ key: 'dot', source: liveDotSvg(active), alt: active ? t.live : t.idle, width: 14, height: 14 }) : Text({ color: active ? COLORS.ok : COLORS.mute, children: ['■'] }),
+        Text({ color: active ? COLORS.ok : COLORS.mute, mono: true, children: [(active ? t.live : t.idle) + (elapsedAll ? ' ' + elapsedAll : '')] }),
+      ]),
+    ],
   })
 
   // 現在
@@ -77,15 +89,18 @@ export function renderDeck(el, ctx) {
       children: [
         graphic ? Svg({ key: 'nowicon', source: iconSvg(cur.icon, 28), alt: cur.text, width: 28, height: 28 }) : null,
         Box({
-          flexDirection: 'column', flexGrow: 1, children: [
-            Box({ flexDirection: 'row', gap: 1, children: [
+          flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, children: [
+            // 會換行的列只給左右間距：gap 會連上下一起給，換行後多出一整行空白
+            Box({ key: 'now-hd', flexDirection: 'row', columnGap: 1, flexWrap: 'wrap', children: [
               Text({ color: tag.color, bold: true, children: [tag.label + (cur.model && cur.who !== 'main' ? ' · ' + cur.model : '')] }),
               Text({ bold: true, weight: 'bold', children: [verb + cur.text] }),
             ] }),
             cur.raw && cur.raw !== cur.text ? Text({ mono: true, dimColor: true, size: 'footnote', wrap: 'truncate-end', children: [cur.raw] }) : null,
+            // 窄面板：時間與第幾個動作改放在最下面一行，主文字才有整個寬度
+            narrow ? Text({ key: 'now-meta', dimColor: true, size: 'caption', children: [dur(cur, now) + ' · ' + t.nth(idx)] }) : null,
           ].filter(Boolean),
         }),
-        Box({ flexDirection: 'column', alignItems: 'flex-end', children: [
+        narrow ? null : Box({ flexDirection: 'column', alignItems: 'flex-end', flexShrink: 0, children: [
           Text({ bold: true, mono: true, color: cur.status === 'running' ? COLORS.ink : statusColor(cur), children: [dur(cur, now)] }),
           Text({ dimColor: true, size: 'caption', children: [t.nth(idx)] }),
         ] }),
@@ -100,24 +115,30 @@ export function renderDeck(el, ctx) {
     const last = deck.quota && deck.quota.lastTurn
     const winRow = (key, name, w) => {
       const pct = Math.round(w.pct)
-      const barW = Math.max(120, Math.min(px, 320))
       const bar = graphic
-        ? Svg({ key: 'qb-' + key, source: quotaSvg(w.pct, barW), alt: `${pct}%`, width: barW, height: 10 })
+        ? fluid('qb-' + key, quotaSvg(w.pct, BAR), `${pct}%`, 10)
         : Box({ flexDirection: 'row', children: blockBar([[Math.min(100, w.pct), pctColor(w.pct)], [Math.max(0, 100 - w.pct), COLORS.empty]].filter(([v]) => v > 0), 20).map((p, i) => Text({ key: 'q' + key + i, color: p.color, children: [p.text] })) })
       const rs = resetLabel(w.resets_at, now, lang)
-      return Box({ key: 'qr-' + key, flexDirection: 'row', alignItems: 'center', gap: 1, children: [
-        Text({ dimColor: true, children: [name] }),
-        Text({ bold: true, mono: true, color: pctColor(w.pct), children: [pct + '%'] }),
+      return Box({ key: 'qr-' + key, flexDirection: 'row', alignItems: 'center', columnGap: 1, rowGap: 'xs', flexWrap: 'wrap', children: [
+        keep('ql-' + key, [
+          Text({ dimColor: true, children: [name] }),
+          Text({ bold: true, mono: true, color: pctColor(w.pct), children: [pct + '%'] }),
+        ]),
         bar,
-        rs ? Text({ dimColor: true, size: 'caption', children: [t.reset + ' ' + rs] }) : null,
+        rs ? keep('qs-' + key, [Text({ dimColor: true, size: 'caption', children: [t.reset + ' ' + rs] })]) : null,
       ].filter(Boolean) })
     }
     const rows = [
       lim.five_hour ? winRow('h5', t.h5, lim.five_hour) : null,
       lim.seven_day ? winRow('wk', t.wk, lim.seven_day) : null,
     ].filter(Boolean)
+    // 上一輪 token：每組「名稱 數字」不拆開，窄的時候整組換行
     const tk = last
-      ? Text({ mono: true, children: [`${t.lastTurn}：${t.tIn} ${formatTokens(last.input)} · ${t.tCw} ${formatTokens(last.cache_write)} · ${t.tCr} ${formatTokens(last.cache_read)} · ${t.tOut} ${formatTokens(last.output)}`] })
+      ? Box({ key: 'tk', flexDirection: 'row', flexWrap: 'wrap', columnGap: 2, children: [
+          keep('tk-h', [Text({ dimColor: true, children: [t.lastTurn] })]),
+          ...[[t.tIn, last.input], [t.tCw, last.cache_write], [t.tCr, last.cache_read], [t.tOut, last.output]].map(([n, v]) =>
+            keep('tk-' + n, [Text({ dimColor: true, children: [n] }), Text({ mono: true, bold: true, children: [formatTokens(v)] })])),
+        ] })
       : null
     parts.push(section('s-quota', [label(t.quota), ...(rows.length ? rows : [Text({ dimColor: true, children: [t.noQuota] })]), tk].filter(Boolean)))
   }
@@ -125,7 +146,7 @@ export function renderDeck(el, ctx) {
   // 待辦進度
   if (prog) {
     const bar = graphic
-      ? Svg({ key: 'prog', source: progressSvg(prog.states, px), alt: `${prog.done}/${prog.total}`, width: px, height: 10 })
+      ? fluid('prog', progressSvg(prog.states, BAR), `${prog.done}/${prog.total}`, 10)
       : Box({ flexDirection: 'row', children: progressCells(prog.states).map((c, i) => Text({ key: 'c' + i, color: c.color, children: [c.text + ' '] })) })
     parts.push(section('s-todo', [
       Box({ flexDirection: 'row', children: [label(t.todo), Box({ flexGrow: 1, children: [] }), Text({ mono: true, children: [`${prog.done} / ${prog.total}`] })] }),
@@ -137,41 +158,58 @@ export function renderDeck(el, ctx) {
   }
 
   // 工作量
-  const legend = Box({ flexDirection: 'row', gap: 2, flexWrap: 'wrap', children: [
+  const legend = Box({ key: 'legend', flexDirection: 'row', columnGap: 2, rowGap: 'xs', flexWrap: 'wrap', children: [
     ['Opus', wl.opus], ['Sonnet', wl.sonnet], ['Haiku', wl.haiku],
   ].map(([n, v]) => Box({ key: 'lg' + n, flexDirection: 'row', gap: 1, children: [
     Text({ color: familyColor(n), children: ['■'] }), Text({ dimColor: true, children: [n] }), Text({ bold: true, children: [formatTokens(v)] }),
   ] })) })
   const bar = graphic
-    ? Svg({ key: 'wl', source: workloadSvg(wl, px), alt: 'workload', width: px, height: 14 })
+    ? fluid('wl', workloadSvg(wl, BAR), 'workload', 14)
     : Box({ flexDirection: 'row', children: blockBar([[wl.opus, COLORS.opus], [wl.sonnet, COLORS.sonnet], [wl.haiku, COLORS.haiku], [wl.other, COLORS.mute]].filter(([v]) => v > 0), Math.max(10, Math.min(cols - 2, 48))).map((p, i) => Text({ key: 'b' + i, color: p.color, children: [p.text] })) })
+  // 統計卡：寬面板三張並排；窄面板改成一張一列、數字和說明同一行
   const stat = (key, big, small) => Box({
-    key, flexDirection: 'column', flexGrow: 1, paddingX: 1, borderStyle: graphic ? 'round' : undefined, borderColor: COLORS.line,
-    children: [Text({ bold: true, weight: 'bold', size: graphic ? 'title' : undefined, children: [big] }), Text({ dimColor: true, size: 'caption', children: [small] })],
+    key, flexDirection: stackStats ? 'row' : 'column', alignItems: stackStats ? 'center' : undefined, gap: stackStats ? 1 : 0,
+    flexGrow: 1, flexShrink: 1, minWidth: 0, paddingX: 1, borderStyle: graphic ? 'round' : undefined, borderColor: COLORS.line,
+    children: [
+      keep(key + '-n', [Text({ bold: true, weight: 'bold', size: graphic ? (stackStats ? 'heading' : 'title') : undefined, children: [big] })]),
+      Text({ dimColor: true, size: 'caption', children: [small] }),
+    ],
   })
   const stats = [
     stat('st1', wl.total ? Math.round(wl.delegated * 100) + '%' : t.none, t.delegated),
     stat('st2', savedTokens > 0 ? '≈' + formatTokens(savedTokens) : t.none, t.trimmed),
     stat('st3', deck.mainContext ? formatTokens(deck.mainContext) : t.none, t.ctx),
   ]
-  parts.push(section('s-work', [label(t.work), bar, legend, Box({ flexDirection: graphic ? 'row' : 'column', gap: 1, children: stats })]))
+  parts.push(section('s-work', [label(t.work), bar, legend, Box({ key: 'stats', flexDirection: graphic && !stackStats ? 'row' : 'column', gap: 1, children: stats })]))
 
   // 時間線（最新的在下面，跟對話方向一致）
   const rows = deck.events.slice(-14).map((ev) => {
     const tag = whoTag(ev, mainModel)
     const sub = ev.who !== 'main'
     const title = ev.text + (ev.count > 1 ? ' ×' + ev.count : '')
+    const who = keep('who-' + ev.id, [
+      Text({ color: tag.color, bold: true, children: [truncate(tag.label, 10)] }),
+      graphic ? Svg({ key: 'i-' + ev.id, source: iconSvg(ev.icon, 16), alt: ev.icon, width: 16, height: 16 }) : null,
+    ].filter(Boolean))
+    const body = [
+      Text({ wrap: 'truncate-end', children: [rawMode ? ev.raw || ev.text : title] }),
+      !rawMode && graphic && ev.raw && ev.raw !== ev.text ? Text({ mono: true, dimColor: true, size: 'caption', wrap: 'truncate-end', children: [ev.raw] }) : null,
+    ].filter(Boolean)
+    const st = keep('st-' + ev.id, [Text({ color: statusColor(ev), mono: true, children: [statusMark(ev) + ' ' + dur(ev, now)] })])
+    // 窄面板：誰做的＋狀態放第一行，動作文字獨占下一行，才不會只剩幾個字
+    if (narrow) return Box({
+      key: 'ev-' + ev.id, flexDirection: 'column', paddingLeft: sub ? 2 : 0, children: [
+        Box({ key: 'evh-' + ev.id, flexDirection: 'row', alignItems: 'center', gap: 1, children: [who, Box({ flexGrow: 1, children: [] }), st] }),
+        ...body,
+      ],
+    })
     return Box({
       key: 'ev-' + ev.id, flexDirection: 'row', alignItems: 'center', gap: 1, paddingLeft: sub ? 2 : 0,
       children: [
-        Text({ color: tag.color, bold: true, children: [truncate(tag.label, 10)] }),
-        graphic ? Svg({ key: 'i-' + ev.id, source: iconSvg(ev.icon, 16), alt: ev.icon, width: 16, height: 16 }) : null,
-        Box({ flexDirection: 'column', flexGrow: 1, children: [
-          Text({ wrap: 'truncate-end', children: [rawMode ? ev.raw || ev.text : title] }),
-          !rawMode && graphic && ev.raw && ev.raw !== ev.text ? Text({ mono: true, dimColor: true, size: 'caption', wrap: 'truncate-end', children: [ev.raw] }) : null,
-        ].filter(Boolean) }),
-        Text({ color: statusColor(ev), mono: true, children: [statusMark(ev) + ' ' + dur(ev, now)] }),
-      ].filter(Boolean),
+        who,
+        Box({ flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, children: body }),
+        st,
+      ],
     })
   })
   parts.push(section('s-tl', [label(t.timeline), ...(rows.length ? rows : [Text({ dimColor: true, children: [t.nothing] })])]))
@@ -187,7 +225,7 @@ export function renderDeck(el, ctx) {
     parts.push(section('s-files', [
       label(t.files),
       deck.edited.size ? Text({ dimColor: true, size: 'caption', children: [`${t.edited} ${deck.edited.size}`] }) : null,
-      Box({ flexDirection: graphic ? 'row' : 'column', flexWrap: 'wrap', gap: 1, children: edited }),
+      Box({ key: 'f-list', flexDirection: graphic ? 'row' : 'column', flexWrap: 'wrap', ...(graphic ? { columnGap: 3 } : { gap: 1 }), children: edited }),
       deck.read.size ? Box({ flexDirection: 'row', gap: 1, alignItems: 'center', children: [
         Text({ dimColor: true, size: 'caption', children: [`${t.read} ${deck.read.size}`] }),
         ctx.toggleRead ? Button({ key: 'readtoggle', label: showRead ? t.fold : t.expand, onPress: ctx.toggleRead }) : null,
@@ -200,7 +238,7 @@ export function renderDeck(el, ctx) {
   if (ctx.chutora) {
     parts.push(section('s-chutora', [
       label(ctx.chutora.title),
-      ...ctx.chutora.lines.map((s, i) => Text({ key: 'cs' + i, wrap: 'truncate-end', children: [s] })),
+      ...ctx.chutora.lines.map((s, i) => Text({ key: 'cs' + i, wrap: 'wrap', children: [s] })),
       ctx.chutora.note ? Text({ key: 'cs-note', dimColor: true, size: 'caption', children: [ctx.chutora.note] }) : null,
     ].filter(Boolean)))
   }

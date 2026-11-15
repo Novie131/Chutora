@@ -98,6 +98,49 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.press({ key: 'plain' })
     expect(await ui.find({ type: 'Text', text: /在 src 裡找「TypeError」/ })).toBeDefined()
     await ui.unmount()
+
+    // 窄面板（30 欄）：時間線改直排（第一行誰做的＋狀態）、「現在」卡的時間放最下面一行
+    const keysOf = async (u: any) => (await u.findAll({ type: 'Box' })).map((b: any) => String(b.key ?? ''))
+    const narrow = await $.ui.mount({
+      plugin: 'agent-board', component: 'Pane', requestId: 'agent-board', surface,
+      viewport: { columns: 40, rows: 40 },
+      props: { title: '駕駛艙', isFocused: true, bodyColumns: 30, placement: 'inline', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+    } as any)
+    const nk = await keysOf(narrow)
+    expect(nk.some((k: string) => k.startsWith('evh-'))).toBe(true)
+    // Text 不帶 key，用文字認：窄面板是「時間 · 第 n 個動作」同一行
+    expect(await narrow.find({ type: 'Text', text: / · 第 \d+ 個動作$/ })).toBeDefined()
+    expect((await narrow.find({ key: 'stats' }))?.props.flexDirection).toBe('column')
+    // 會換行的列只能給左右間距（columnGap）：gap 連上下一起給，換行後會多一整行空白
+    const wrapKeys = (k: string) => ['hd', 'now-hd', 'legend', 'f-list', 'tk'].includes(k) || k.startsWith('qr-')
+    const wraps = (await narrow.findAll({ type: 'Box' })).filter((b: any) => wrapKeys(String(b.key ?? '')))
+    expect(wraps.map((b: any) => b.key)).toEqual(expect.arrayContaining(['hd', 'now-hd', 'legend', 'f-list']))
+    for (const b of wraps) if (b.props.flexDirection === 'row') expect([b.key, b.props.gap]).toEqual([b.key, undefined])
+    // 子 agent 列：圖形介面用可換行的分段，不會把「0s｜—」拆到兩行
+    const rows = (await narrow.findAll({ type: 'Box' })).filter((b: any) => /^row-.*-0$/.test(String(b.key ?? '')))
+    if (surface === 'desktop') expect(rows.length > 0 && rows.every((b: any) => b.props.flexWrap === 'wrap')).toBe(true)
+    else expect(rows.length).toBe(0)
+    await narrow.unmount()
+
+    // 50 欄：時間線維持橫排，但統計卡仍直排（三張並排至少要 56 欄）
+    const mid = await $.ui.mount({
+      plugin: 'agent-board', component: 'Pane', requestId: 'agent-board', surface,
+      viewport: { columns: 60, rows: 40 },
+      props: { title: '駕駛艙', isFocused: true, bodyColumns: 50, placement: 'inline', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+    } as any)
+    expect((await keysOf(mid)).some((k: string) => k.startsWith('evh-'))).toBe(false)
+    expect(await mid.find({ type: 'Text', text: / · 第 \d+ 個動作$/ })).toBeUndefined()
+    expect(await mid.find({ type: 'Text', text: /^第 \d+ 個動作$/ })).toBeDefined()
+    expect((await mid.find({ key: 'stats' }))?.props.flexDirection).toBe('column')
+    await mid.unmount()
+    // 70 欄：圖形介面統計卡並排
+    const wide = await $.ui.mount({
+      plugin: 'agent-board', component: 'Pane', requestId: 'agent-board', surface,
+      viewport: { columns: 100, rows: 40 },
+      props: { title: '駕駛艙', isFocused: true, bodyColumns: 70, placement: 'inline', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+    } as any)
+    expect((await wide.find({ key: 'stats' }))?.props.flexDirection).toBe(surface === 'desktop' ? 'row' : 'column')
+    await wide.unmount()
   })
 }
 
@@ -198,9 +241,30 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ type: 'Text', text: /^總額度（不含分模型）$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^97%$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /重置 1h30m 後/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /上一輪 token：輸入 12 · 快取寫 1\.5k · 快取讀 90k · 輸出 300/ })).toBeDefined()
+    // 上一輪 token 拆成「名稱 數字」小組，窄面板才能整組換行
+    expect(await ui.find({ type: 'Text', text: /^上一輪 token$/ })).toBeDefined()
+    for (const s of [/^快取寫$/, /^1\.5k$/, /^快取讀$/, /^90k$/, /^300$/]) expect(await ui.find({ type: 'Text', text: s })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /沒有額度讀數/ })).toBeUndefined()
     await ui.unmount()
+
+    // 窄面板（桌面版側欄約 30 欄）：長條不帶固定寬、統計卡直排、標題省略副標
+    const narrow = await $.ui.mount({
+      plugin: 'agent-board', component: 'Pane', requestId: 'agent-board', surface,
+      viewport: { columns: 40, rows: 40 },
+      props: { title: '駕駛艙', isFocused: true, bodyColumns: 30, placement: 'inline', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+    } as any)
+    if (surface === 'desktop') {
+      // 圖示固定寬沒關係，長條（額度）不能帶固定寬
+      // Svg 的 key 不會帶出來，用 alt 認：額度條 alt 是「97%」、工作量條是「workload」
+      const bars = (await narrow.findAll({ type: 'Svg' })).filter(s => /%$|^workload$/.test(String(s.props.alt)))
+      expect(bars.length).toBe(2)
+      for (const s of bars) expect(s.props.width).toBeUndefined()
+    }
+    expect(await narrow.find({ type: 'Text', text: /^Flight Deck$/ })).toBeUndefined()
+    // 底部按鈕列要能換行，窄面板才不會把「回覆：精簡」擠出右緣
+    expect((await narrow.find({ key: 'ft' }))?.props.flexWrap).toBe('wrap')
+    expect(await narrow.find({ type: 'Text', text: /^97%$/ })).toBeDefined()
+    await narrow.unmount()
   })
 }
 

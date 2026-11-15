@@ -359,13 +359,14 @@ export function iconSvg(name, size = 18) {
 // 分格進度：完成綠、進行中橘、未做深藍
 export function progressSvg(states, width = 400) {
   const n = Math.max(1, Math.min(states.length, 24))
-  const gap = 3
+  // 間隔跟寬度等比例（寬 400 時 3），長條被縮放時格子之間才看得出來
+  const gap = Math.max(3, Math.round(width / 130))
   const w = (width - gap * (n - 1)) / n
   const cells = states.slice(0, n).map((s, i) => {
     const c = s === 'completed' ? COLORS.ok : s === 'in_progress' ? COLORS.orange2 : COLORS.empty
     return `<rect x="${(i * (w + gap)).toFixed(1)}" y="0" width="${w.toFixed(1)}" height="10" fill="${c}"/>`
   })
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 10" width="${width}" height="10" shape-rendering="crispEdges">${cells.join('')}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 10" width="${width}" height="10" preserveAspectRatio="none" shape-rendering="crispEdges">${cells.join('')}</svg>`
 }
 
 // 工作量三色長條
@@ -380,14 +381,14 @@ export function workloadSvg(wl, width = 400) {
         return r
       })
     : [`<rect x="0" y="0" width="${width}" height="14" fill="${COLORS.empty}"/>`]
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 14" width="${width}" height="14"><clipPath id="r"><rect width="${width}" height="14" rx="3"/></clipPath><g clip-path="url(#r)" shape-rendering="crispEdges">${rects.join('')}</g></svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 14" width="${width}" height="14" preserveAspectRatio="none"><clipPath id="r"><rect width="${width}" height="14" rx="3"/></clipPath><g clip-path="url(#r)" shape-rendering="crispEdges">${rects.join('')}</g></svg>`
 }
 
 // 額度長條：底色深藍，已用的部分依用量變色
 export function quotaSvg(pct, width = 400) {
   const p = Math.max(0, Math.min(100, Number(pct) || 0))
   const w = (p / 100) * width
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 10" width="${width}" height="10" shape-rendering="crispEdges"><rect x="0" y="0" width="${width}" height="10" fill="${COLORS.empty}"/><rect x="0" y="0" width="${w.toFixed(1)}" height="10" fill="${pctColor(p)}"/></svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 10" width="${width}" height="10" preserveAspectRatio="none" shape-rendering="crispEdges"><rect x="0" y="0" width="${width}" height="10" fill="${COLORS.empty}"/><rect x="0" y="0" width="${w.toFixed(1)}" height="10" fill="${pctColor(p)}"/></svg>`
 }
 
 // 執行中燈號（綠色方塊加光暈，閒置時灰）

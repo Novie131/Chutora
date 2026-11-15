@@ -382,7 +382,7 @@ export function register(on, options) {
     const detail = !showDetailButton(options)
       ? []
       : [Button({ key: 'mode', label: replyModeLabel(replyMode), onPress: switchMode })]
-    const buttonRow = (first) => Box({ flexDirection: 'row', gap: 1, children: [first, ...detail] })
+    const buttonRow = (first) => Box({ flexDirection: 'row', flexWrap: 'wrap', gap: 1, children: [first, ...detail] })
     if (collapsed) {
       return Box({
         flexDirection: 'column',
@@ -398,7 +398,11 @@ export function register(on, options) {
         a.description,
         columns
       ).map((line, i) =>
-        Text({ key: 'row-' + a.id + '-' + i, dimColor: i > 0, children: [line] })
+        // 圖形介面：「｜」分隔的每一段各自不拆，窄面板時整段換行，不會把「0s｜—」拆到兩行
+        e.surface !== 'terminal' && i === 0
+          ? Box({ key: 'row-' + a.id + '-' + i, flexDirection: 'row', flexWrap: 'wrap', columnGap: 1, children:
+              line.split('｜').map((seg, j) => Text({ key: 'seg' + j, dimColor: j > 0, children: [(j > 0 ? '· ' : '') + seg] })) })
+          : Text({ key: 'row-' + a.id + '-' + i, dimColor: i > 0, children: [line] })
       )
     )
     const subagentSection = [
@@ -408,7 +412,7 @@ export function register(on, options) {
       Text({ dimColor: true, size: 'caption', children: ['金額為估計（API 牌價）'] }),
     ]
     const footer = Box({
-      key: 'ft', flexDirection: 'row', gap: 1, children: [
+      key: 'ft', flexDirection: 'row', flexWrap: 'wrap', gap: 1, children: [
         Button({ key: 'plain', label: (rawMode ? '' : '● ') + t.plain, onPress: () => { rawMode = false; $.ui.invalidate('ui.render') } }),
         Button({ key: 'raw', label: (rawMode ? '● ' : '') + t.raw, onPress: () => { rawMode = true; $.ui.invalidate('ui.render') } }),
         ...detail,
