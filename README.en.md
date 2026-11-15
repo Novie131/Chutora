@@ -25,7 +25,7 @@
 
 <sub>Pronounced <b>choo-TOR-a</b> · from <i>chute</i>, as in parachute</sub>
 
-**Fly light. Go further: do the most effective work with the fewest tokens.** Opus is the lead who thinks, Sonnet and Haiku do the hands-on work and send back only conclusions; when the conversation gets long it writes a handoff note first, then picks up from the note after a clear.
+**Fly light. Go further: do the most effective work with the fewest tokens.** The main conversation does the work itself, on Sonnet day to day and Opus for hard problems, while Haiku handles retrieval and heavy reading and sends back only conclusions; when the conversation gets long it writes a handoff note first, then picks up from the note after a clear.
 
 > **Agent = Model + Harness.** Chutora doesn't swap the model; it changes what surrounds it: who does the work, what gets into the context, and what gets remembered.
 

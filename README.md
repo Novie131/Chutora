@@ -25,11 +25,11 @@
 
 <sub>唸作 <b>choo-TOR-a</b>（啾托拉）· 取自 chute（降落傘）</sub>
 
-**輕一點，飛更遠：用最少的 token 做最有效率的事。** Opus 當主管負責想，Sonnet 和 Haiku 負責動手，只把結論交回主對話；對話變長時先寫交接筆記，清空後照筆記接著做。
+**輕一點，飛更遠：用最少的 token 做最有效率的事。** 主對話日常用 Sonnet 自己做、難題切 Opus，檢索與大量讀取交給 Haiku，只把結論交回主對話；對話變長時先寫交接筆記，清空後照筆記接著做。
 
 > **Agent = 模型 + Harness。** Chutora 不換模型，改的是模型外圍那一圈：誰來做、什麼能進到 context、記得什麼。
 
-> A Claude Code plugin for tiered model delegation — Opus plans, Sonnet executes, Haiku retrieves and digests bulk output — plus handoff notes, source-cited memory, loop guards and a self-tuning harness. English documentation: [README.en.md](README.en.md).
+> A Claude Code plugin for lean model delegation — the main conversation does the work itself (Sonnet day to day, Opus for hard problems), Haiku retrieves and digests bulk output — plus handoff notes, source-cited memory, loop guards and a self-tuning harness. English documentation: [README.en.md](README.en.md).
 
 <a name="why"></a>
 
