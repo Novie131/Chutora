@@ -196,7 +196,7 @@ test('額度：重置時間文字與長條圖', async () => {
 })
 
 function quotaSetup(on: any, writes: string[], file?: string, usage: any = { rateLimits: RL }, lang = 'zh') {
-  mock.clock(on, { now: T0 })
+  const clock = mock.clock(on, { now: T0 })
   mock.env(on, { HOME: '/home/u', CHUTORA_LANG: lang })
   on('session.measure', () => ({ changed: ['rateLimits'] }))
   on('turn.complete', () => ({ text: '' }))
@@ -215,6 +215,7 @@ function quotaSetup(on: any, writes: string[], file?: string, usage: any = { rat
     writes.push(e.path + '\n' + e.text)
     return { value: undefined }
   })
+  return clock
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
@@ -282,6 +283,28 @@ test('駕駛艙額度區：沒有讀數（非訂閱）顯示「沒有額度讀�
   expect(await ui.find({ type: 'Text', text: /^No usage reading$/ })).toBeDefined()
   await ui.unmount()
   expect(DECK_LABELS.zh.noQuota).toBe('沒有額度讀數')
+})
+
+test('額度區閒置時每 60 秒對時並重讀額度（沒有子 agent 也會更新）', async ($, on) => {
+  const writes: string[] = []
+  const usage: any = { rateLimits: RL }
+  const clock = quotaSetup(on, writes, undefined, usage)
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  const mount = () => $.ui.mount({
+    plugin: 'agent-board', component: 'Pane', requestId: 'agent-board', surface: 'terminal',
+    viewport: { columns: 100, rows: 40 },
+    props: { title: '駕駛艙', isFocused: true, bodyColumns: 70, placement: 'inline', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  } as any)
+  let ui = await mount()
+  expect(await ui.find({ type: 'Text', text: /重置 2h13m 後/ })).toBeDefined()
+  await ui.unmount()
+  // 閒置 61 分鐘，期間額度在別處用到 60%：沒有任何回合或工具呼叫，面板也要跟上
+  usage.rateLimits = [{ kind: 'five_hour', percentUsed: 60, resetsAt: '2026-11-09T10:13:00.000Z' }, RL[1]]
+  await clock.advance(61 * 60000)
+  ui = await mount()
+  expect(await ui.find({ type: 'Text', text: /重置 1h12m 後/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^60%$/ })).toBeDefined()
+  await ui.unmount()
 })
 
 test('額度寫檔失敗時安靜略過，且檔案較新時不覆蓋', async ($, on) => {

@@ -18,7 +18,7 @@
       "name": "agent-board",
       "source": "./plugins/agent-board",
       "description": "駕駛艙（Flight Deck）：即時顯示 Claude 正在做什麼：動作時間線、待辦進度、各模型工作量、碰過的檔案與子 agent 狀態（選裝）。",
-      "version": "0.5.6",
+      "version": "0.5.7",
       "author": {
         "name": "Novie131"
       }

@@ -22,6 +22,9 @@ const paneTitle = () => (lang === 'en' ? 'Flight Deck' : '駕駛艙')
 
 // 計時器與快取在模組層級；reload 時 register 會重跑，狀態會歸零
 let timer = null
+// 低頻計時器：沒有子 agent 時每秒計時器不跑，額度區的重置倒數會停在舊值；每 60 秒對時並重讀額度
+let slowTimer = null
+const SLOW_MS = 60000
 let agents = []
 let nowMs = 0
 // 面板縮小時只畫一顆按鈕；記住使用者的選擇，自動開啟時沿用
@@ -168,6 +171,23 @@ async function takeLimits($, rateLimits) {
   }
 }
 
+// 低頻刷新：每秒計時器在跑時它已經會更新時間，這裡就跳過；讀不到用量照樣更新時間
+async function slowTick($) {
+  if (timer !== null) return
+  try {
+    nowMs = await $.clock.now()
+    try {
+      const u = await $.session.usage()
+      await takeLimits($, u && u.rateLimits)
+    } catch (err) {
+      // 讀不到用量
+    }
+    $.ui.invalidate('ui.render')
+  } catch (err) {
+    // 看板的錯誤不能影響對話
+  }
+}
+
 // 面板要真的放上畫面才算開著：$.ui.panes() 也會列出等待放置（isPlaced: false）的面板
 async function isShown($) {
   const panes = await $.ui.panes()
@@ -228,6 +248,7 @@ export function register(on, options) {
     } catch (err) {
       // 讀不到用量
     }
+    if (slowTimer === null) slowTimer = $.clock.every(SLOW_MS, () => slowTick($))
     // 常駐模式：一開始就開面板（不帶 focus），沒有子 agent 時顯示「目前沒有子 agent」
     await ensureOpen($, options)
     return next(e)
