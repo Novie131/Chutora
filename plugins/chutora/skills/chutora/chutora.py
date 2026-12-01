@@ -738,9 +738,9 @@ def ask(arg):
             f"1. Use AskUserQuestion: at most {n} questions; put the recommended option first and offer \"use the defaults, stop asking\"."))
     print(T("2. 只問會改變結果的：範圍（做／不做）、怎樣算完成、限制（不能動什麼）、邊界情況、取捨（快還是完整）。已經講清楚的不要再問。",
             "2. Only ask what changes the result: scope (in / out), what counts as done, constraints (what must not change), edge cases, trade-offs (fast vs complete). Don't re-ask what is already clear."))
-    print(T("3. 答案寫成精簡任務說明 claude-memory/briefs/<日期>-<slug>.md（沒有 claude-memory 時放 auto memory 目錄的 briefs/），欄位：目標、範圍、驗收標準、限制、邊界情況、取捨。",
-            "3. Write the answers into a short brief, claude-memory/briefs/<date>-<slug>.md (or briefs/ in the auto memory folder): goal, scope, acceptance criteria, constraints, edge cases, trade-offs."))
-    print(T("4. 派工時把這份說明附給 worker；「怎樣算完成」就是驗收標準。", "4. Attach the brief when delegating; \"what counts as done\" is the acceptance criteria."))
+    print(T("3. 答案寫成精簡任務說明 claude-memory/briefs/<日期>-<slug>.md（沒有 claude-memory 時放 auto memory 目錄的 briefs/），欄位照 hooks/brief-template.md：完成樣貌、範圍（要改／不准動）、已確認的事實、驗收指令、岔路、預算。",
+            "3. Write the answers into a short brief, claude-memory/briefs/<date>-<slug>.md (or briefs/ in the auto memory folder), following hooks/brief-template.en.md: done looks like, scope (change / don't touch), known facts, acceptance commands, forks, budget."))
+    print(T("4. 派工時把這份說明附給 worker；「驗收」那段就是驗收標準。", "4. Attach the brief when delegating; \"what counts as done\" is the acceptance criteria."))
     return 0
 
 

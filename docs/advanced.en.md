@@ -195,12 +195,22 @@ Inspired by the clarify step in [github/spec-kit](https://github.com/github/spec
 
 ### Why this saves money
 
-**Routing happens after Opus, not before.** Judging intent requires reading the message, and reading it is already planning, so a cheap router in front is not possible. Opus is always the entry point and does the delegating.
+**Routing happens after the main conversation, not before.** Judging intent requires reading the message, and reading it is already planning, so a cheap router in front is not possible. The main conversation is always the entry point (Sonnet day to day, Opus for hard problems); it does the work itself or delegates.
+
+**Splitting work does not save money by itself; the handoff cost decides.** The prompt cache belongs to one model and one conversation, so switching models or launching a subagent pays again to read the context in, and mistakes have to be redone. The author's measurements (2026-11, synthetic tasks, 2 runs per setup): `opusplan` ("Opus plans, Sonnet does") cost 19% more than Opus alone, and forced delegation 29–62% more; switching to a cheaper model turn by turn, estimated over 200 real local turns, would save about 6% at most. So the rule is: **delegate when there is a lot to read and the conclusion is short** (long logs, many images, wide searches); work that needs many rounds and has to stay in step with the main conversation is usually cheaper done in the main conversation. Long debugging sessions and large architecture work have not been tested.
+
+"Opus writes a brief → Sonnet does it in a new session → Opus reviews" was measured too (2026-12, 2 runs per cell, including the cost of starting new sessions): it cost 28–72% more than Opus alone on all three task types. Most of the money goes into writing the brief; the Opus review passed all 12 runs, including one where the hidden tests actually failed.
+
+| Average cost (passed) | Opus alone | Sonnet alone | Opus brief → Sonnet does → Opus reviews |
+|---|---|---|---|
+| Fix one small bug | $0.245 (2/2) | **$0.114** (2/2) | $0.420 (2/2) |
+| Several fixes with traps | $0.506 (2/2) | **$0.189** (2/2) | $0.645 (2/2) |
+| Mechanical edit of 160 functions | $0.554 (2/2) | **$0.250** (2/2) | $0.834 (2/2) |
 
 The savings come from four places, in order of impact:
 
-1. **Context isolation** (the biggest, and it compounds). Running 30 tool calls in the main conversation means paying for those 30 results until the conversation ends; in a subagent, the main conversation receives only a summary. Delegate whole chunks of work, not single steps, because each subagent launch pays the system prompt and memory injection again.
-2. **Model tiering.** Useful but linear: the saving is roughly the price difference.
+1. **Context isolation** (the biggest when the rule above holds, and it compounds). Running 30 read-type tool calls in the main conversation means paying for those 30 results until the conversation ends; in a subagent, the main conversation receives only a summary. Delegate whole chunks of work, not single steps, because each subagent launch pays the system prompt and memory injection again.
+2. **Model tiering.** Useful but linear, minus the cost of losing the cache: the saving is at most roughly the price difference, and handing off too often turns it into a loss.
 3. **`effort` levels.** worker uses `medium`, escalating to worker-hard (`high`) only on failure; librarian uses `low`.
 4. **Do not keep the main conversation open too long.** Isolation only covers tool calls, not the conversation itself growing longer, so the plugin also watches length and can remind you to write a handoff note past a threshold (off by default, see [Advanced settings](#advanced)); an automatic handoff snapshot is also saved on compact and on session end. Starting a new conversation or `/clear` when a topic ends is still the cheapest.
 

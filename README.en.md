@@ -39,7 +39,7 @@ The Traditional Chinese docs are the primary version; this English version is a 
 
 | Common pain | Claude Code alone | With Chutora |
 |---|---|---|
-| <img src="assets/icons/money.svg" width="18" height="18" alt=""> Everything runs on the most expensive model | Reading logs, viewing screenshots and editing dozens of files all cost Opus prices | Opus only thinks and decides; hands-on work goes to Sonnet, heavy reading to Haiku |
+| <img src="assets/icons/money.svg" width="18" height="18" alt=""> Everything runs on the most expensive model | Reading logs, viewing screenshots and editing dozens of files all cost Opus prices | The main conversation does the work itself on Sonnet day to day, switching to Opus for hard problems; only heavy reading that boils down to a short conclusion goes to Haiku (measured: "Opus plans, Sonnet does" cost 19% more, see the [FAQ](docs/faq.en.md)) |
 | <img src="assets/icons/scissors.svg" width="18" height="18" alt=""> One install or one log floods the context | Thousands of progress lines stay in the conversation and are re-read every turn | Trimmed before entering the context; unchanged re-reads get one line; huge MCP payloads are trimmed too, with the original saved |
 | <img src="assets/icons/scroll.svg" width="18" height="18" alt=""> Conversations keep growing | Later turns cost more and get messier; clearing loses your progress | A script saves a handoff snapshot when the conversation is compacted or ends; after a compact, `/clear` or a new session the next day, it comes back automatically (no more reminders by default) |
 | <img src="assets/icons/loop.svg" width="18" height="18" alt=""> The AI is stuck on the same error | Endless retries, burning tokens | Loop guard nudges a change of direction; failures escalate in a fixed order with no endless retries |
@@ -85,6 +85,19 @@ The first four groups all do one thing: **the main conversation only receives th
 | `bulk` (Haiku) | delegated | Heavy reading where only the conclusion matters: many images or frames, long logs, fetching web pages, commands with lots of output, rule-based batch edits |
 | Haiku `Explore` | optional | Code and file search. The built-in Explore runs on Opus when the main conversation does; this one runs on Haiku |
 | Verified reports and failure escalation | auto | Subagents report status and verification in a fixed format; failures escalate in a fixed order with no endless retries; at a fork they stop and ask you |
+
+**How to save in each situation** (by impact; what counts is the total cost of finishing the job, and one redo costs far more than any single step saves):
+
+| Situation | Cheapest approach | Why |
+|---|---|---|
+| Everyday discussion, small edits | The main conversation does it itself on Sonnet | Measured 53–63% cheaper than Opus |
+| Stuck, or an architecture trade-off | Start a new conversation on Opus for that job, then go back to Sonnet in the next one; don't switch midway | A new conversation rebuilds the cache anyway, so picking a model there costs nothing extra; switching midway rewrites the whole cache, and cache reads cost the same on both, so it rarely pays back |
+| A topic is finished | Write a handoff note, then `/clear` or start a new conversation | The longer the conversation, the more each turn pays to reread it |
+| Long logs, many images, wide searches | Send to `bulk` / `Explore` (Haiku) and take back only the conclusion | Delegation pays off when there is a lot to read and the result is short |
+| Code changes that need many rounds | The main conversation does it itself | Measured: forced delegation cost 29–62% more, "Opus plans, Sonnet does" 19% more |
+| Unclear requirements | Ask first, then build | Saves the redo |
+
+Measured 2026-11 on synthetic tasks, 2 runs per setup; long debugging sessions and large architecture work have not been tested. See the [FAQ](docs/faq.en.md).
 
 ### 2. Keep it out: trimming and dedup
 

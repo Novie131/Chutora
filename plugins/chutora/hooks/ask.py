@@ -41,6 +41,10 @@ def enabled():
     return cfg_file("ask") != "off"
 
 
+TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "brief-template.md")
+TEMPLATE_EN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "brief-template.en.md")
+
+
 def message(kind, n):
     if lang() == "en":
         why = "asked to be asked first" if kind == "explicit" else "said they are not sure"
@@ -50,13 +54,13 @@ def message(kind, n):
                 f"option first in each question and offer \"use the defaults, stop asking\". If the request is only to "
                 f"investigate or explain, answer directly instead. Write the answers into a short task brief "
                 f"(claude-memory/briefs/<date>-<slug>.md, or briefs/ in the auto memory folder) with \"what counts as done\" "
-                f"marked as acceptance criteria, and attach it when delegating.")
+                f"written as runnable acceptance commands, following {TEMPLATE_EN}, and attach it when delegating.")
     why = "要求先問清楚" if kind == "explicit" else "表示不太確定"
     return (f"Chutora 反問：使用者{why}。規劃或派工之前，先用 AskUserQuestion 問最多 {n} 題，只問會改變結果的地方："
             f"範圍（做／不做）、怎樣算完成、限制（不能動什麼）、邊界情況、取捨（快還是完整）。每題第一個選項放建議選項，"
             f"並提供「照預設、別問了」。如果使用者只是要你查證或解釋，就直接做，不必反問。答案寫成精簡任務說明"
             f"（claude-memory/briefs/<日期>-<slug>.md，沒有 claude-memory 時放 auto memory 目錄的 briefs/），"
-            f"「怎樣算完成」標成驗收標準，派工時附給 worker。")
+            f"格式照 {TEMPLATE}，「怎樣算完成」寫成可執行的驗收指令，派工時附給 worker。")
 
 
 def process(data):
