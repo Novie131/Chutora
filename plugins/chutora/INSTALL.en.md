@@ -51,7 +51,7 @@ Restart Claude Code after installing and you can start using it. For the full fe
 Add `--with-statusline` (it can be combined with the default copy mode or `--link`, but not with `--agents-only` or `--uninstall`). The script only handles the `statusLine` key in `~/.claude/settings.json`: it creates the file if missing; if `statusLine` already exists it does not overwrite it and only prints a suggested snippet; otherwise it first backs the file up as `settings.json.bak-<timestamp>`, then adds just this one key. If the JSON is broken or python3 is missing, it changes nothing. To do it by hand, paste this (the path applies only to install.sh installs; plugin users should use `/chutora:route-setup`):
 
 ```json
-"statusLine": { "type": "command", "command": "python3 ~/.claude/hooks/chutora/statusline.py" }
+"statusLine": { "type": "command", "command": "python3 ~/.claude/hooks/chutora/statusline.py", "refreshInterval": 60 }
 ```
 
 We also recommend `"autoCompactWindow": 153000` (the script does not write it): after subtracting a buffer of about 33k, auto-compact triggers at roughly 120k, leaving headroom for the handoff; the handoff is injected back automatically after compaction. The 33k figure was measured on the author's machine; after writing the value, confirm with `/context` that the compact point is about 120k.

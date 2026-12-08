@@ -257,7 +257,7 @@ STATUSLINE_CMD="python3 ~/.claude/hooks/chutora/statusline.py"
 print_statusline_snippet() {
   cat <<MSG
 
-  "statusLine": { "type": "command", "command": "${STATUSLINE_CMD}" }
+  "statusLine": { "type": "command", "command": "${STATUSLINE_CMD}", "refreshInterval": 60 }
 MSG
 }
 

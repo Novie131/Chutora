@@ -9,6 +9,8 @@
 - JSON 解析失敗或最外層不是物件：不寫、不備份，結束碼 2。
 - 寫入前備份為 settings.json.bak-<YYYYmmdd-HHMMSS>；整份寫回用暫存檔 + os.replace。
 - 檔案不存在就建立（不需要備份）。
+- 例外：--add-refresh 只在既有 statusLine 是 Chutora 狀態列（指令含 statusline.py）且沒有 refreshInterval 時，
+  補上 statusLine.refreshInterval；statusLine 的其他欄位原樣保留，已有 refreshInterval 就不動。
 
 結束碼：0 成功（或 --status）、2 settings 壞掉或無法寫入、3 有鍵已存在而未覆蓋。
 """
@@ -21,6 +23,8 @@ import tempfile
 import time
 
 KEYS = ("statusLine", "autoCompactWindow")
+# 狀態列閒置時每 60 秒重跑一次，快取過期的提示才會出現（Claude Code 的 statusLine.refreshInterval，單位秒）
+REFRESH = 60
 PLUGIN_DIRS_VAR = "CLAUDE_CODE_PLUGIN_DIRS"
 
 
@@ -118,6 +122,8 @@ def main(argv=None):
     ap.add_argument("--status", action="store_true", help="印出目前相關設定（JSON）")
     ap.add_argument("--set-statusline", metavar="CMD")
     ap.add_argument("--set-autocompact", metavar="N", type=int)
+    ap.add_argument("--add-refresh", action="store_true",
+                    help=f"替既有的 Chutora 狀態列補上 refreshInterval={REFRESH}（閒置時也更新）")
     ap.add_argument("--add-plugin-dir", metavar="PATH", help="把 PATH 加進 env.CLAUDE_CODE_PLUGIN_DIRS")
     ap.add_argument("--remove-plugin-dir", metavar="PATH", help="只從 env.CLAUDE_CODE_PLUGIN_DIRS 移除 PATH")
     ap.add_argument("--dry-run", action="store_true", help="只顯示會做什麼，不寫、不備份")
@@ -135,7 +141,7 @@ def main(argv=None):
 
     wanted = {}
     if args.set_statusline is not None:
-        wanted["statusLine"] = {"type": "command", "command": args.set_statusline}
+        wanted["statusLine"] = {"type": "command", "command": args.set_statusline, "refreshInterval": REFRESH}
     if args.set_autocompact is not None:
         wanted["autoCompactWindow"] = args.set_autocompact
 
@@ -144,7 +150,7 @@ def main(argv=None):
         print("--add-plugin-dir 與 --remove-plugin-dir 不能同時使用", file=sys.stderr)
         return 2
 
-    if not wanted and not pd_wanted:
+    if not wanted and not pd_wanted and not args.add_refresh:
         if not args.status:
             ap.print_usage(sys.stderr)
             return 2
@@ -158,6 +164,15 @@ def main(argv=None):
             exists_code = 3
         else:
             to_write[key] = value
+
+    if args.add_refresh and "statusLine" not in to_write:
+        sl = data.get("statusLine")
+        if not isinstance(sl, dict) or "statusline.py" not in str(sl.get("command", "")):
+            print("statusLine 不是 Chutora 狀態列，不補 refreshInterval")
+        elif "refreshInterval" in sl:
+            print(f"statusLine 已有 refreshInterval（{sl['refreshInterval']}），不動")
+        else:
+            to_write["statusLine"] = dict(sl, refreshInterval=REFRESH)
 
     pd_changed = False
     if pd_wanted:

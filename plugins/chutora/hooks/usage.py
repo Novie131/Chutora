@@ -10,6 +10,7 @@
 - fmt_reset：額度重置時間的短字串。
 """
 import json, os, re, time
+from datetime import datetime
 
 VERSION = 1
 CHARS_PER_TOKEN = 4  # ASCII 每 token 約 4 字元
@@ -242,6 +243,53 @@ def last_turn_tokens(transcript_path):
         t["output"] += _num(u, "output_tokens")
     t["total"] = t["input"] + t["cache_write"] + t["output"]
     return {k: int(v) for k, v in t.items()}
+
+
+# 主對話寫 1 小時快取、子 agent 寫 5 分鐘（12/08 本機 7,892 次呼叫實測：主對話閒置 55～65 分仍命中 11/12，
+# 65～120 分只剩 2/12）。最後一次寫入若只有 5 分鐘快取就用 5 分鐘。
+CACHE_TTL_1H, CACHE_TTL_5M = 3600, 300
+
+
+def _has_main_assistant(lines):
+    return any(b'"assistant"' in ln and b'"usage"' in ln for ln in lines)
+
+
+def cache_state(transcript_path):
+    """主對話最後一次模型呼叫的快取何時過期。
+
+    回傳 {"expires_at": epoch 秒, "ttl": 秒}；讀不到、沒有帶時間戳的主對話 assistant 訊息回傳 None。
+    """
+    try:
+        if not transcript_path or not os.path.isfile(transcript_path):
+            return None
+        lines = _tail_lines(transcript_path, _has_main_assistant)
+    except OSError:
+        return None
+    for ln in reversed(lines):
+        if b'"assistant"' not in ln:
+            continue
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        if not isinstance(d, dict) or d.get("type") != "assistant" or d.get("isSidechain"):
+            continue
+        m = d.get("message")
+        u = m.get("usage") if isinstance(m, dict) else None
+        ts = d.get("timestamp")
+        if not isinstance(u, dict) or not isinstance(ts, str):
+            continue
+        try:
+            t = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            continue
+        cc = u.get("cache_creation")
+        ttl = CACHE_TTL_1H
+        if isinstance(cc, dict) and _num(cc, "ephemeral_5m_input_tokens") > 0 \
+                and _num(cc, "ephemeral_1h_input_tokens") == 0:
+            ttl = CACHE_TTL_5M
+        return {"expires_at": t + ttl, "ttl": ttl}
+    return None
 
 
 # ---------------------------------------------------------------- 固定開銷

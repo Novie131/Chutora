@@ -12,7 +12,10 @@
 - 淨省：瘦身省下的字元數 ÷4，扣掉外掛固定開銷（SessionStart 注入＋skills／agents 描述）÷4，標「≈」；負值照實顯示（淡色）。
 - 提醒 100k 只在 context 提醒開啟時顯示（CHUTORA_CONTEXT_REMIND=1 或 ~/.claude/chutora/remind 為 on）。
 - 每次執行把額度與 claude 區塊寫入 ~/.claude/chutora/usage.json（同內容 5 秒內不重寫）。
-- 重要性（寬度不夠時後面的先丟）：額度 > ctx > 上輪 > 淨省 > 其他。
+- 快取（只在閒置、ctx ≥ 2 萬時）：「快取至 14:32」，剩 10 分內黃；過期後紅色「快取過期·下輪重寫≈74k」，
+  提醒使用者告一段落的話先 /clear。主對話快取 1 小時（最後一次只寫 5 分鐘快取時用 5 分鐘）。
+  過期狀態要靠 statusLine.refreshInterval 讓狀態列閒置時也重跑。
+- 重要性（寬度不夠時後面的先丟）：額度 > ctx > 快取／待確認 > 上輪 > 淨省 > 其他。
 - ctx 用 total_input_tokens（缺時加總 current_usage），不用 used_percentage；8 萬以下綠、提醒門檻以下黃、以上紅。
 - 寬度：CHUTORA_STATUS_WIDTH 或 COLUMNS（預設 120）；放不下時依重要性丟掉後面的欄位，再截短動作描述。
 壞輸入安靜結束。
@@ -109,6 +112,30 @@ def fit(parts, keep_first, max_w):
     if width(line) > max_w:
         line = cut(ANSI.sub("", line), max_w)
     return line
+
+
+CACHE_MIN_CTX = 20000  # context 太小時重寫也便宜，不顯示
+
+
+def cache_part(data, n, zh, now=None):
+    """閒置時的快取狀態：還在 → 「快取至 14:32」（剩 10 分內黃）；過期 → 紅色「快取過期·下輪重寫≈74k」。
+
+    顯示到期的時刻而不是倒數：狀態列沒設 refreshInterval 時不會在閒置中重跑，倒數會停在舊值，時刻不會錯。
+    """
+    try:
+        if not usage or n < CACHE_MIN_CTX:
+            return []
+        st = usage.cache_state(data.get("transcript_path"))
+        if not st:
+            return []
+        left = st["expires_at"] - (time.time() if now is None else now)
+        if left <= 0:
+            return [(3, f"{RED}{'快取過期·下輪重寫' if zh else 'cache expired·rewrite'}≈{ktok(n)}{RESET}")]
+        hm = time.strftime("%H:%M", time.localtime(st["expires_at"]))
+        text = f"{'快取至' if zh else 'cache till '}{hm}"
+        return [(3, f"{YELLOW}{text}{RESET}" if left < 600 else text)]
+    except Exception:
+        return []
 
 
 def main():
@@ -228,7 +255,7 @@ def main():
             parts = [(0, act)] + limit_parts + [(2, ctx)] + extra
             print(fit(parts, True, limit()))
             return
-        parts = [(6, model)] + limit_parts + [(2, f"{color}ctx {n // 1000}k{RESET}")] + extra
+        parts = [(6, model)] + limit_parts + [(2, f"{color}ctx {n // 1000}k{RESET}")] + cache_part(data, n, zh) + extra
         if remind_enabled():
             parts.append((8, f"{'提醒' if zh else 'remind'} {REMIND // 1000}k"))
         if compact is not None:

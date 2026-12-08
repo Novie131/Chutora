@@ -1,4 +1,5 @@
 """用量儀表：usage.py、狀態列的額度／上輪／淨省、usage.json、SessionStart 記錄固定開銷。一律用暫存 HOME。"""
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -68,6 +69,31 @@ def tool_result():
 
 def write_jsonl(p, rows):
     p.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+
+
+class CacheStateTest(Base):
+    def test_ttl_from_last_main_call(self):
+        tp = self.tmp / "t.jsonl"
+        write_jsonl(tp, [
+            user("q"),
+            line(mid="a", u={"cache_creation": {"ephemeral_1h_input_tokens": 500}}, timestamp="2026-12-08T10:00:00Z"),
+            line(mid="b", u={"input_tokens": 1}, timestamp="2026-12-08T10:05:00.000Z"),
+            line(mid="s", u={"input_tokens": 1}, timestamp="2026-12-08T11:00:00Z", isSidechain=True),
+        ])
+        st = self.usage.cache_state(str(tp))
+        t0 = datetime(2026, 12, 8, 10, 5, tzinfo=timezone.utc).timestamp()
+        self.assertEqual(st, {"expires_at": t0 + 3600, "ttl": 3600})
+        write_jsonl(tp, [line(mid="a", u={"cache_creation": {"ephemeral_5m_input_tokens": 9,
+                                                             "ephemeral_1h_input_tokens": 0}},
+                              timestamp="2026-12-08T10:05:00Z")])
+        self.assertEqual(self.usage.cache_state(str(tp))["ttl"], 300)
+
+    def test_missing_or_no_timestamp(self):
+        self.assertIsNone(self.usage.cache_state(None))
+        self.assertIsNone(self.usage.cache_state(str(self.tmp / "nope.jsonl")))
+        tp = self.tmp / "t.jsonl"
+        write_jsonl(tp, [user("q"), line(mid="a", u={"input_tokens": 1})])
+        self.assertIsNone(self.usage.cache_state(str(tp)))
 
 
 class LastTurnTest(Base):
@@ -239,6 +265,23 @@ class StatuslineUsageTest(Base):
             seg = re.search(r"(\033\[[0-9;]*m)?5h %d%%" % pct, raw)
             self.assertTrue(seg, raw)
             self.assertEqual(seg.group(1) or "", color, pct)
+
+    def cache_payload(self, ago, ctx=74000):
+        tp = self.tmp / "c.jsonl"
+        ts = datetime.fromtimestamp(time.time() - ago, timezone.utc).isoformat()
+        write_jsonl(tp, [user("q"), line(mid="a", u={"input_tokens": 1}, timestamp=ts)])
+        return self.payload(transcript_path=str(tp), rate_limits=None,
+                            context_window={"total_input_tokens": ctx})
+
+    def test_cache_till_and_expired(self):
+        out = self.sl(self.cache_payload(60))
+        self.assertRegex(out, r"^Opus │ ctx 74k │ 快取至\d\d:\d\d │ 上輪")
+        raw = self.sl(self.cache_payload(3300), raw=True)
+        self.assertIn(YELLOW + "快取至", raw)  # 剩 5 分鐘
+        raw = self.sl(self.cache_payload(3700), raw=True)
+        self.assertIn(RED + "快取過期·下輪重寫≈74k", raw)
+        self.assertIn("cache expired·rewrite≈74k", self.sl(self.cache_payload(3700), CHUTORA_LANG="en"))
+        self.assertNotIn("快取", self.sl(self.cache_payload(3700, ctx=15000)))  # context 小不顯示
 
     def test_no_rate_limits_is_quiet(self):
         p = self.payload()

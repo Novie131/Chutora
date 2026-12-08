@@ -51,7 +51,7 @@ bash install.sh
 加 `--with-statusline`(可與預設複製模式或 `--link` 併用;不能與 `--agents-only`、`--uninstall` 併用)。腳本只處理 `~/.claude/settings.json` 的 `statusLine`:檔案不存在就建立;已有 `statusLine` 不覆蓋,只印建議片段;沒有時先備份成 `settings.json.bak-<時間>`,再只加這一個鍵。JSON 壞掉或沒有 python3 則不修改。手動做法是貼這段(路徑只適用 install.sh 安裝;plugin 安裝的使用者請用 `/chutora:route-setup`):
 
 ```json
-"statusLine": { "type": "command", "command": "python3 ~/.claude/hooks/chutora/statusline.py" }
+"statusLine": { "type": "command", "command": "python3 ~/.claude/hooks/chutora/statusline.py", "refreshInterval": 60 }
 ```
 
 另建議 `"autoCompactWindow": 153000`(腳本不會寫):扣掉約 33k buffer 後約 120k 自動壓縮,給 handoff 留下緩衝,壓縮後自動帶回交接筆記。33k 是作者機器的實測值,寫入後用 `/context` 確認壓縮點約 120k。

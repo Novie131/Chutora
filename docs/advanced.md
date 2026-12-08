@@ -248,7 +248,7 @@ Cowork 的 `device_bash`（使用者電腦上的 shell）也會去重：指令�
 閒置時顯示 `Opus │ 5h 42%(2h13m) │ 週 18%(週四23:15) │ ctx 95k │ 上輪 12.3k │ 淨≈-1.2k │ 本次 12k tok`；Claude 工作時改顯示目前動作（駕駛艙穩定版）：`▶ worker·Sonnet 跑測試 npm test · 12s │ 5h 42%(2h13m) │ 週 18%(週四23:15) │ ctx 95k/120k │ 上輪 12.3k │ 淨省≈+3k │ 本次 42k tok`。「5h」「週」是 Claude Code 傳給狀態列的額度百分比與重置時間（只在有讀數時出現，超過 80% 黃、95% 紅）；「上輪」是最後一則提示之後的 token（input＋cache 寫入＋output，不含 cache 讀取）；「本次」是這個 session 新處理的 token（主對話加子 agent，從 transcript 精確加總）。「淨省≈」是瘦身、去重、MCP 瘦身擋下的字元 ÷4（估算）扣掉外掛固定開銷（SessionStart 注入加 skills／agents 描述 ÷4）；固定開銷比省下的多時照實顯示成負的，如 `淨≈-1.2k`，不代表每次都省。提醒開啟時才多顯示 `提醒 100k`；有設 `autoCompactWindow` 時顯示 `壓縮 120k`。每次執行會把額度與用量寫進 `~/.claude/chutora/usage.json`，供選單列與面板讀取。目前動作由 `activity.py` 記在 `~/.claude/chutora/activity/`，`CHUTORA_ACTIVITY=0` 關閉；寬度不夠時依重要性丟掉後面的欄位（額度最後才丟，`CHUTORA_STATUS_WIDTH` 可指定寬度）。plugin 不能設定主狀態列：plugin 安裝的使用者請用 `/chutora:route-setup`，它會把檔案放到固定位置；install.sh 安裝的用 `bash install.sh --with-statusline`，或手動貼進 settings.json：
 
 ```json
-"statusLine": { "type": "command", "command": "python3 ~/.claude/hooks/chutora/statusline.py" }
+"statusLine": { "type": "command", "command": "python3 ~/.claude/hooks/chutora/statusline.py", "refreshInterval": 60 }
 ```
 
 ### Mac 選單列與駕駛艙額度區（選用）

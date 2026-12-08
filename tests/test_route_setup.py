@@ -42,9 +42,29 @@ class ApplySettingsTest(unittest.TestCase):
         r = self.run_apply("--set-statusline", self.cmd, "--set-autocompact", "153000")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(self.path.read_text()),
-                         {"statusLine": {"type": "command", "command": self.cmd},
+                         {"statusLine": {"type": "command", "command": self.cmd, "refreshInterval": 60},
                           "autoCompactWindow": 153000})
         self.assertEqual(self.baks(), [])
+
+    def test_add_refresh_only_to_chutora_statusline(self):
+        orig = {"statusLine": {"type": "command", "command": self.cmd, "padding": 1}, "model": "opus"}
+        self.path.write_text(json.dumps(orig))
+        r = self.run_apply("--add-refresh")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(self.path.read_text())
+        self.assertEqual(data["statusLine"], dict(orig["statusLine"], refreshInterval=60))
+        self.assertEqual(data["model"], "opus")
+        self.assertEqual(len(self.baks()), 1)
+        # 已有 refreshInterval 不動、不備份
+        r = self.run_apply("--add-refresh")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.baks()), 1)
+        # 別人的狀態列不碰
+        other = {"statusLine": {"type": "command", "command": "mine.sh"}}
+        self.path.write_text(json.dumps(other))
+        r = self.run_apply("--add-refresh")
+        self.assertEqual(json.loads(self.path.read_text()), other)
+        self.assertIn("不是 Chutora", r.stdout)
 
     def test_creates_parent_directory(self):
         self.path = self.tmp / "sub" / "dir" / "settings.json"
@@ -60,7 +80,7 @@ class ApplySettingsTest(unittest.TestCase):
         r = self.run_apply("--set-statusline", self.cmd, "--set-autocompact", "153000")
         self.assertEqual(r.returncode, 3)  # autoCompactWindow 已存在
         data = json.loads(self.path.read_text())
-        self.assertEqual(data.pop("statusLine"), {"type": "command", "command": self.cmd})
+        self.assertEqual(data.pop("statusLine"), {"type": "command", "command": self.cmd, "refreshInterval": 60})
         self.assertEqual(data, orig)  # 其他鍵原樣，autoCompactWindow 沒被覆蓋
         self.assertIn("中文", self.path.read_text())
         self.assertIn("100000", r.stdout)

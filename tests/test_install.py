@@ -234,7 +234,7 @@ class InstallTest(unittest.TestCase):
     def test_statusline_creates_settings(self):
         self.run_install("--with-statusline")
         data = json.loads((self.claude / "settings.json").read_text())
-        self.assertEqual(data, {"statusLine": {"type": "command", "command": self.CMD}})
+        self.assertEqual(data, {"statusLine": {"type": "command", "command": self.CMD, "refreshInterval": 60}})
         self.assertEqual(self.baks(), [])
 
     def test_statusline_existing_not_overwritten(self):
@@ -253,7 +253,7 @@ class InstallTest(unittest.TestCase):
         p = self.user_file("settings.json", text)
         self.run_install("--with-statusline", "--link")
         data = json.loads(p.read_text())
-        self.assertEqual(data.pop("statusLine"), {"type": "command", "command": self.CMD})
+        self.assertEqual(data.pop("statusLine"), {"type": "command", "command": self.CMD, "refreshInterval": 60})
         self.assertEqual(data, orig)
         self.assertIn("中文", p.read_text())
         baks = self.baks()

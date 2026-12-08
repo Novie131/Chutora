@@ -249,7 +249,7 @@ Opus 掛著一段長對話是最安靜的漏斗——整段歷史每輪重送一
 **狀態列**(選用):顯示 `Opus │ 5h 42%(2h13m) │ 週 18%(週四23:15) │ ctx 95k │ 上輪 12.3k │ 淨≈-1.2k │ 本次 12k tok`(提醒開啟才多 `提醒 100k`,有 `autoCompactWindow` 才多 `壓縮 120k`)。「淨≈」是估算省下量減外掛固定開銷,照實可為負。plugin 不能設定主狀態列,用 `bash install.sh --with-statusline`,或手動貼進 settings.json(路徑只適用 install.sh 安裝;plugin 安裝的使用者請用 `/chutora:route-setup`，它會把檔案放到固定位置):
 
 ```json
-"statusLine": { "type": "command", "command": "python3 ~/.claude/hooks/chutora/statusline.py" }
+"statusLine": { "type": "command", "command": "python3 ~/.claude/hooks/chutora/statusline.py", "refreshInterval": 60 }
 ```
 
 Mac 選單列(`bash install.sh --with-menubar`,見 [menubar/README.md](../../menubar/README.md))與 `agent-board` 駕駛艙的「額度」區讀同一份 `~/.claude/chutora/usage.json`;Opus／Sonnet 週分項外掛拿不到,不顯示。提醒開啟時,提醒文字會帶入預估的壓縮點。
