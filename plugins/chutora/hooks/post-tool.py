@@ -3,6 +3,8 @@
 
 1) failure-loop intervention（loop guard）：同一個錯誤在這個 session 重複出現到門檻，
    就在 context 注入一句導正，提醒換個方向——只提醒，永遠不中斷、不幫使用者停。
+   主對話（不是子 agent）用的是 Sonnet 時，再附一句：卡住就照「寫交接 → 開新對話 → /model opus」換 Opus。
+   不叫它在原對話中途切模型：快取綁模型，整段 context 會用 Opus 價重寫（10 萬 token 約 $1，開新對話約 $0.36）。
 2) 工具用量記錄：記下每個工具被用過（給 toolprune 判斷哪些工具長期沒用到）。
 
 設計取自 microsoft/TokenEconomizer：只透過 agent 本來就會讀的 context 作用、
@@ -121,7 +123,45 @@ def record_usage(tool_name, session_id):
     save(USAGE_PATH, st)
 
 
-def check_loop(tool_name, resp, text, session_id):
+def main_model(transcript_path):
+    """主對話最後一次呼叫的模型名稱（小寫）；讀不到回傳空字串。只讀檔尾 256KB。"""
+    try:
+        with open(transcript_path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - (256 << 10)))
+            lines = f.read().split(b"\n")
+    except (OSError, TypeError):
+        return ""
+    for ln in reversed(lines):
+        if b'"assistant"' not in ln:
+            continue
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and d.get("type") == "assistant" and not d.get("isSidechain"):
+            m = (d.get("message") or {}).get("model")
+            if isinstance(m, str) and m and not m.startswith("<"):
+                return m.lower()
+    return ""
+
+
+def opus_hint(level, en):
+    """主對話是 Sonnet 時附在 loop guard 提醒後面的一句。level 2（提醒過仍打轉）語氣較強。"""
+    if en:
+        lead = ("Since the main conversation runs on Sonnet, now suggest switching to Opus: "
+                if level == 2 else
+                "The main conversation runs on Sonnet; if it is still stuck after changing direction, suggest Opus: ")
+        return (" " + lead + "first update handoff.md with where it is stuck and what has been tried, then ask the user "
+                "to start a new conversation (or /clear) and type /model opus at its start. Do not suggest /model "
+                "in this conversation: the cache is per model, so the whole context would be rewritten at Opus prices.")
+    lead = "主對話是 Sonnet，現在就建議使用者換 Opus：" if level == 2 else "主對話是 Sonnet；換方向後仍卡住，就建議使用者換 Opus："
+    return (lead + "先更新 handoff.md（卡在哪、已試過哪些做法），再請使用者開新對話（或 /clear），"
+            "在新對話一開始輸入 /model opus。不要建議在這個對話中途 /model：快取綁模型，整段 context 會用 Opus 價格重寫。")
+
+
+def check_loop(tool_name, resp, text, session_id, sonnet_main=False):
     if not looks_like_error(resp, text):
         return None
     sig = signature(tool_name, text)
@@ -171,6 +211,8 @@ def check_loop(tool_name, resp, text, session_id):
             "這通常代表卡在同一條路上。建議換個方向：退一步重新理解問題、"
             "換一種做法，或把情況回報給使用者，而不是再用同樣方式重試。"
         )
+    if msg and sonnet_main:
+        msg += opus_hint(nudged[sig], en)
     save(LOOP_PATH, st)
     return msg
 
@@ -193,7 +235,11 @@ def main():
         pass
 
     try:
-        msg = check_loop(tool_name, resp, text, session_id)
+        # 子 agent 的工具呼叫帶 agent_id：子 agent 卡住走 worker → worker-hard 升級鏈，不建議使用者換主對話模型
+        sonnet_main = False
+        if looks_like_error(resp, text) and not data.get("agent_id"):
+            sonnet_main = "sonnet" in main_model(data.get("transcript_path"))
+        msg = check_loop(tool_name, resp, text, session_id, sonnet_main)
     except Exception:
         msg = None
 

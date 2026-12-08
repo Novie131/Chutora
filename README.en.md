@@ -135,7 +135,7 @@ Misunderstanding the task and redoing it is the biggest token waste of all. A li
 
 | Feature | Trigger | What it does |
 |---|---|---|
-| Loop guard | auto | Reminds you to change direction when the same error keeps repeating (reminds, never blocks); also records per-tool usage counts |
+| Loop guard | auto | Reminds you to change direction when the same error keeps repeating (reminds, never blocks); when the main conversation runs on Sonnet it also suggests "write a handoff → new conversation → `/model opus`" (not switching mid-conversation, which would rewrite the whole context at Opus prices); also records per-tool usage counts |
 | `toolprune` | command | Startup audit: how many tokens each plugin, MCP server, skill, CLAUDE.md and hook injection adds to every new conversation, and when each was last used; lists the unused ones that could be turned off. Suggests only, never changes settings; one step to undo |
 | Weekly recap | auto | The first conversation each week shows one estimated line: the model-price difference delegation saved, plus the tokens trimming and dedup kept out of the context; turn off with `CHUTORA_WEEKLY=0` |
 | `usage-stats` | command | Measures main-conversation context length, per-agent delegation counts, token usage and estimated cost; `--html` outputs a report with daily charts |
@@ -232,7 +232,7 @@ The main conversation decides whether to delegate: "do what we just discussed" g
 
 **4. When you get stuck**
 
-- When the same error keeps repeating, loop guard nudges Claude to change direction; you can also just say "try a different approach" or "stop and summarize what we've tried".
+- When the same error keeps repeating, loop guard nudges Claude to change direction; if the main conversation runs on Sonnet it also suggests writing a handoff, starting a new conversation and typing `/model opus`. You can also just say "try a different approach" or "stop and summarize what we've tried".
 - To go back to an earlier state: Claude Code's built-in `/rewind` (or Esc twice) restores files the main conversation edited directly; files changed by subagents or Bash commands are outside its reach, so use git for those.
 - To start over with a clean conversation: say "hand off" to write `handoff.md`, then `/clear`.
 

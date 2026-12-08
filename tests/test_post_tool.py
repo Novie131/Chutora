@@ -50,6 +50,61 @@ class PostToolTest(unittest.TestCase):
 
     # --- loop guard ---
 
+    def transcript(self, model, sidechain_model=None):
+        p = self.tmp / f"t-{model}.jsonl"
+        rows = [{"type": "user", "message": {"content": "hi"}},
+                {"type": "assistant", "message": {"id": "a", "model": model, "usage": {}}}]
+        if sidechain_model:
+            rows.append({"type": "assistant", "isSidechain": True, "message": {"id": "b", "model": sidechain_model}})
+        p.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+        return str(p)
+
+    def nudges(self, model, session, n=6, lang="zh", **extra):
+        """同一個錯誤連續 n 次；每個案例用自己的 session，才不會被前一個案例「已提醒過」吃掉。"""
+        tp = self.transcript(model, extra.pop("sidechain_model", None))
+        env = dict(self.env(), CHUTORA_LANG=lang)  # 固定語言：CI 的系統語言可能是英文
+        outs = []
+        for i in range(n):
+            e = dict(self.err(session=session, n=i), transcript_path=tp, **extra)
+            out = subprocess.run([sys.executable, str(POST_TOOL)], input=json.dumps(e), text=True,
+                                 capture_output=True, env=env, timeout=30).stdout
+            if out:
+                outs.append(json.loads(out)["hookSpecificOutput"]["additionalContext"])
+        return outs
+
+    def test_sonnet_main_gets_opus_hint_with_new_conversation_steps(self):
+        outs = self.nudges("claude-sonnet-5-5", "z1")
+        self.assertEqual(len(outs), 2)  # 3 次、6 次各一則
+        for o in outs:
+            self.assertIn("/model opus", o)
+            self.assertIn("handoff.md", o)
+            self.assertIn("開新對話", o)
+        self.assertIn("換方向後仍卡住", outs[0])
+        self.assertIn("現在就建議", outs[1])
+        en = self.nudges("claude-sonnet-5-5", "e1", lang="en")
+        self.assertEqual(len(en), 2)
+        self.assertIn("/model opus", en[0])
+        self.assertIn("new conversation", en[0])
+
+    def test_no_opus_hint_for_opus_main_subagent_or_unknown(self):
+        cases = [
+            ("claude-opus-5-5", "o1", {}),
+            # 主對話最後是 Opus，子 agent 是 Sonnet：照主對話判斷
+            ("claude-opus-5-5", "o2", {"sidechain_model": "claude-sonnet-5-5"}),
+            # 子 agent 自己卡住（帶 agent_id）：走升級鏈，不建議換主對話模型
+            ("claude-sonnet-5-5", "o3", {"agent_id": "ag1"}),
+        ]
+        for model, sess, extra in cases:
+            outs = self.nudges(model, sess, **extra)
+            self.assertEqual(len(outs), 2, sess)  # 照樣有換方向的提醒
+            for o in outs:
+                self.assertNotIn("/model opus", o, sess)
+        # 沒有對話紀錄：照舊只提醒換方向
+        outs = [json.loads(o.stdout)["hookSpecificOutput"]["additionalContext"]
+                for o in (self.run_hook(dict(self.err(session="s3", n=i))) for i in range(3)) if o.stdout]
+        self.assertEqual(len(outs), 1)
+        self.assertNotIn("/model opus", outs[0])
+
     def test_first_errors_silent_then_nudge_on_threshold(self):
         self.assertEqual(self.run_hook(self.err(n=1)).stdout, "")
         self.assertEqual(self.run_hook(self.err(n=2)).stdout, "")
