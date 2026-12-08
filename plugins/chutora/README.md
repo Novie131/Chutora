@@ -24,7 +24,7 @@
             └──► 你自訂的 Haiku agent       ← 已驗證的固定流程(預設留空)
 
   skill:handoff(寫交接筆記)、research(查外部資料並附來源)、usage-stats(量測 context 與子 agent 用量)
-  hook :SessionStart(帶入分工慣例、記憶索引、交接筆記)、PreCompact／SessionEnd(自動交接快照)、UserPromptSubmit(context 提醒,預設關閉)
+  hook :SessionStart(帶入分工慣例、記憶索引、交接筆記)、PreCompact／SessionEnd(自動交接快照)、UserPromptSubmit(context 提醒,預設開啟)
 ```
 
 **判斷該找誰的人,是那個已經理解任務的人。**
@@ -239,7 +239,7 @@ Opus 掛著一段長對話是最安靜的漏斗——整段歷史每輪重送一
 
 所以這一項不只靠自覺:
 
-- **UserPromptSubmit hook(預設關閉)**:設 `CHUTORA_CONTEXT_REMIND=1` 或在 `~/.claude/chutora/remind` 寫 `on` 才恢復;恢復後在 context 超過 10 萬 token 時提醒一次,之後每多 4 萬再提醒(門檻可用環境變數 `CONTEXT_REMIND_TOKENS` 調整)
+- **UserPromptSubmit hook(預設開啟)**:設 `CHUTORA_CONTEXT_REMIND=0` 或在 `~/.claude/chutora/remind` 寫 `off` 才關閉;在 context 超過 10 萬 token 時提醒一次,之後每多 4 萬再提醒(門檻可用環境變數 `CONTEXT_REMIND_TOKENS` 調整)
 - **PreCompact／SessionEnd hook**:純腳本(不用 AI)寫 `handoff-auto.md`(時間、分支與最近 3 commit、最近 5 則提示、碰過的檔案、最新待辦),不動 `handoff.md`;SessionStart 只帶一行指標
 - 你說「交接一下」(或提醒開啟時被提醒)時,Claude 會用 **handoff skill** 把現況寫進 `handoff.md`(目前任務 / 已完成 / 下一步 / 未決問題)。有設 `autoCompactWindow`(見下)時只會告訴你「約 N k 會自動壓縮、壓縮後自動帶回交接筆記,不需手動處理」;沒設才給可複製的指令(告一段落 `/clear`、做到一半 `/compact 保留…`、後半段是除錯雜訊就 `/rewind` 局部摘要)
 - 每次壓縮、`/clear`、新 session 開始時 **SessionStart hook** 自動帶入 handoff.md:專案有 `claude-memory/` 就用它,否則用 transcript 旁 auto memory 目錄的 `handoff.md`(Claude Code 只會自動帶入 auto memory 的 MEMORY.md 索引,不會帶 handoff.md)。話題告一段落時,換新對話或 `/clear` 仍然更省

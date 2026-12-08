@@ -214,7 +214,7 @@ Cowork 的 `device_bash`（使用者電腦上的 shell）也會去重：指令�
 1. **Context 隔離**（符合上面的標準時最大，而且是複利）。在主對話裡跑 30 次讀取類的工具呼叫，那 30 份結果會被反覆計費到對話結束；派給子 agent 的話，主對話只收到一份摘要。派工要整包派，不要一件一件派，因為每次啟動子 agent 都要重付一次系統提示與記憶注入。
 2. **模型分層。** 有用，但是線性的，而且要扣掉快取失效的成本：省下的上限大約是價差，換手太頻繁就會變成虧。
 3. **`effort` 等級。** worker 用 `medium`，失敗才升級到 worker-hard（`high`）；librarian 用 `low`。
-4. **主對話別開太久。** 隔離只管得到工具呼叫，管不到對話本身變長，所以 plugin 另外盯著長度，超過門檻可以提醒寫交接筆記（預設關閉，見[進階設定](#advanced)）；壓縮與結束時另有自動交接快照。話題告一段落時，換新對話或 `/clear` 仍然最省。
+4. **主對話別開太久。** 隔離只管得到工具呼叫，管不到對話本身變長，所以 plugin 另外盯著長度，超過門檻會提醒寫交接筆記、換新對話（預設開啟，見[進階設定](#advanced)）；壓縮與結束時另有自動交接快照。話題告一段落時，換新對話或 `/clear` 仍然最省。
 
 ### 失敗怎麼辦
 
@@ -230,7 +230,7 @@ Cowork 的 `device_bash`（使用者電腦上的 shell）也會去重：指令�
 
 ### context 提醒、自動交接快照與自動壓縮
 
-- **提醒預設關閉**：UserPromptSubmit 的 context 長度提醒預設不注入任何東西。設環境變數 `CHUTORA_CONTEXT_REMIND=1`，或在 `~/.claude/chutora/remind` 寫 `on`，才恢復：超過 10 萬 token 提醒一次，之後每多 4 萬再提醒，門檻可用 `CONTEXT_REMIND_TOKENS` 調整。
+- **提醒預設開啟**：UserPromptSubmit 在 context 超過 10 萬 token 時提醒一次，之後每多 4 萬再提醒，門檻可用 `CONTEXT_REMIND_TOKENS` 調整；沒跨門檻時不注入任何東西（回測 69 個真實對話：到 10 萬就換新對話，比撐到自動壓縮省 8～15%）。不要的話設 `CHUTORA_CONTEXT_REMIND=0`，或在 `~/.claude/chutora/remind` 寫 `off`。
 - 恢復提醒後，Claude 用 handoff skill 把現況寫進 `handoff.md`（目前任務 / 已完成 / 下一步 / 未決問題）。有設 `autoCompactWindow` 時，提醒只告訴你約多少 k 會自動壓縮、壓縮後會帶回交接筆記；沒設才給可複製的指令。
 - **自動交接快照**：PreCompact 與 SessionEnd 由純腳本（不用 AI）寫 `handoff-auto.md`（專案有 `claude-memory/` 就放那裡，否則放 `~/.claude/chutora/handoff/<project-id>.md`）：時間、分支與最近 3 個 commit、最近 5 則提示（各截 200 字並遮蔽敏感內容）、碰過的檔案、最新待辦。不會動你的 `handoff.md`；SessionStart 只帶一行指標，需要時再讀。
 - 每次壓縮、`/clear`、新 session 開始時，SessionStart hook 自動帶入 `handoff.md`：專案有 `claude-memory/` 就用它，否則用 transcript 旁 auto memory 目錄的 `handoff.md`（Claude Code 只會自動帶入 auto memory 的 MEMORY.md 索引，不會帶 handoff.md）。

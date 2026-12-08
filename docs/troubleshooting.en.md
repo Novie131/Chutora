@@ -16,10 +16,10 @@ Run `/chutora lang en` (or `zh`). To follow the system locale again: `/chutora l
 
 ### Long conversation but no context reminder
 
-The reminder is off by default (one less block of fixed cost); before a compact and when a conversation ends, a script saves `handoff-auto.md` instead. To bring the reminder back:
+The reminder is on by default. If you don't see it, check in order:
 
-- Set the environment variable `CHUTORA_CONTEXT_REMIND=1`, or write `on` into `~/.claude/chutora/remind`.
-- Once on, the threshold defaults to 100k tokens (adjust with `CONTEXT_REMIND_TOKENS`); the check runs when you send your next message, and reminds once per step (then again every additional 40k).
+- Whether it was turned off: the environment variable `CHUTORA_CONTEXT_REMIND=0`, or `off` in `~/.claude/chutora/remind`. Set `1` / `on`, or delete that file, to turn it back on.
+- The threshold defaults to 100k tokens (adjust with `CONTEXT_REMIND_TOKENS`); the check runs when you send your next message, and reminds once per step (then again every additional 40k).
 - It needs `python3`; if the "hook activity" line in `/chutora doctor` stays empty, the hooks aren't running.
 
 ### No status line

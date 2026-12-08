@@ -34,7 +34,8 @@ class Base(unittest.TestCase):
         e = {k: v for k, v in os.environ.items() if not k.startswith(("CHUTORA_", "LC_", "LANG", "COLUMNS"))}
         noplug = self.home / "noplugin"  # 外掛固定開銷的描述字元數：測試時指向空目錄，結果才固定
         noplug.mkdir(exist_ok=True)
-        e.update(HOME=str(self.home), CHUTORA_LANG="zh", CLAUDE_PLUGIN_ROOT=str(noplug))
+        # 提醒預設開；這裡固定關掉，狀態列格式才不受它影響（開啟後的格式另有測試）
+        e.update(HOME=str(self.home), CHUTORA_LANG="zh", CLAUDE_PLUGIN_ROOT=str(noplug), CHUTORA_CONTEXT_REMIND="0")
         e.update(kw)
         return e
 
@@ -159,6 +160,11 @@ class StatuslineDeckTest(Base):
     def test_idle_without_activity_keeps_old_format(self):
         self.assertEqual(self.sl(self.payload(50000)), "Opus │ ctx 50k")
         self.assertEqual(self.sl(self.payload(50000), CHUTORA_CONTEXT_REMIND="1"), "Opus │ ctx 50k │ 提醒 100k")
+        e = self.env()
+        e.pop("CHUTORA_CONTEXT_REMIND")  # 沒有任何設定：預設開啟，狀態列顯示提醒門檻
+        r = subprocess.run([sys.executable, str(HOOKS / "statusline.py")], input=json.dumps(self.payload(50000)),
+                           capture_output=True, text=True, env=e, timeout=30)
+        self.assertEqual(ANSI.sub("", r.stdout).rstrip("\n"), "Opus │ ctx 50k │ 提醒 100k")
 
     def test_running_subagent(self):
         self.hook({"hook_event_name": "SubagentStart", "session_id": "s1", "agent_id": "a1", "agent_type": "worker"})

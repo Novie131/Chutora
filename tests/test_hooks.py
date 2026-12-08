@@ -33,7 +33,7 @@ class ContextCheckTest(unittest.TestCase):
         env["HOME"] = str(self.home)
         env["CLAUDE_PLUGIN_DATA"] = str(self.data)
         env["CONTEXT_REMIND_TOKENS"] = "1000"
-        env["CHUTORA_CONTEXT_REMIND"] = "1"  # 提醒預設關；這組測試測的是開啟後的行為
+        env["CHUTORA_CONTEXT_REMIND"] = "1"  # 明確開啟，不受測試機器上的 remind 檔影響
         return env
 
     def transcript(self, name, sizes):
@@ -55,27 +55,32 @@ class ContextCheckTest(unittest.TestCase):
     def run_payload(self, path):
         return self.run_hook(json.dumps({"transcript_path": str(path)}))
 
-    def test_default_is_silent(self):
-        """預設不注入任何東西，連狀態檔都不寫。"""
-        p = self.transcript("off.jsonl", [100, 5000])
+    def test_default_is_on(self):
+        """沒有任何設定時預設提醒。"""
+        p = self.transcript("on.jsonl", [100, 5000])
         env = self.env()
         env.pop("CHUTORA_CONTEXT_REMIND")
         r = subprocess.run([sys.executable, str(CONTEXT_CHECK)], input=json.dumps({"transcript_path": str(p)}),
                            text=True, capture_output=True, env=env, timeout=30)
-        self.assertEqual((r.returncode, r.stdout), (0, ""))
-        self.assertFalse((self.data / ".context-check-state.json").exists())
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("additionalContext", r.stdout)
 
-    def test_remind_file_turns_it_on_and_env_overrides(self):
+    def test_remind_file_off_silences_and_env_overrides(self):
+        """remind 檔寫 off 就完全不注入、連狀態檔都不寫；環境變數優先於檔案。"""
         p = self.transcript("file.jsonl", [100, 5000])
         env = self.env()
         env.pop("CHUTORA_CONTEXT_REMIND")
         (self.home / ".claude" / "chutora").mkdir(parents=True)
-        (self.home / ".claude" / "chutora" / "remind").write_text("on\n")
+        (self.home / ".claude" / "chutora" / "remind").write_text("off\n")
         run = lambda e: subprocess.run([sys.executable, str(CONTEXT_CHECK)], input=json.dumps({"transcript_path": str(p)}),
                                        text=True, capture_output=True, env=e, timeout=30).stdout
+        self.assertEqual(run(env), "")
+        self.assertFalse((self.data / ".context-check-state.json").exists())
+        env["CHUTORA_CONTEXT_REMIND"] = "1"
         self.assertIn("additionalContext", run(env))
         (self.data / ".context-check-state.json").unlink()
         env["CHUTORA_CONTEXT_REMIND"] = "0"
+        (self.home / ".claude" / "chutora" / "remind").write_text("on\n")
         self.assertEqual(run(env), "")
 
     def test_below_threshold_silent(self):
@@ -161,7 +166,7 @@ class HomeCase(unittest.TestCase):
         env["HOME"] = str(self.home)
         env.pop("CONTEXT_AUTOCOMPACT_BUFFER", None)
         env.pop("CONTEXT_REMIND_TOKENS", None)
-        env.pop("CHUTORA_CONTEXT_REMIND", None)
+        env["CHUTORA_CONTEXT_REMIND"] = "0"  # 提醒預設開；格式測試固定關掉，要測開啟時明確傳 "1"
         env.update(extra)
         return subprocess.run([sys.executable, *script], input=stdin, text=True,
                               capture_output=True, env=env, timeout=30)

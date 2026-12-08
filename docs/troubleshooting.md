@@ -16,10 +16,10 @@
 
 ### 對話很長卻沒看到 context 提醒
 
-預設就不提醒（少一段固定開銷）；壓縮前與結束對話時改由腳本自動存 `handoff-auto.md`。想恢復提醒：
+提醒預設開啟。沒看到時依序檢查：
 
-- 設環境變數 `CHUTORA_CONTEXT_REMIND=1`，或在 `~/.claude/chutora/remind` 寫 `on`。
-- 恢復後門檻預設 10 萬 token，可用 `CONTEXT_REMIND_TOKENS` 調整；在你送出下一則訊息時才檢查，同一格只提醒一次（之後每多 4 萬再提醒）。
+- 是否被關掉：環境變數 `CHUTORA_CONTEXT_REMIND=0`，或 `~/.claude/chutora/remind` 寫了 `off`。要開就改成 `1`／`on`，或刪掉那個檔。
+- 門檻預設 10 萬 token，可用 `CONTEXT_REMIND_TOKENS` 調整；在你送出下一則訊息時才檢查，同一格只提醒一次（之後每多 4 萬再提醒）。
 - 需要 `python3`；`/chutora doctor` 的「hook 觸發紀錄」一直是空的，代表 hooks 沒在跑。
 
 ### 狀態列沒出現

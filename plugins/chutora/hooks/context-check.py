@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """UserPromptSubmit hook：對話 context 超過門檻時，讓 Claude 提醒使用者清空或壓縮對話。
 
-預設不提醒、不注入任何東西（省固定開銷）；CHUTORA_CONTEXT_REMIND=1 或 ~/.claude/chutora/remind 內容為 on 才啟用。
+預設開啟；CHUTORA_CONTEXT_REMIND=0 或 ~/.claude/chutora/remind 內容為 off 時不提醒、不注入任何東西。
 不論開不開，都會順便偵測使用者語言（純本地、不輸出）。
 
 只在跨過門檻、或之後每多 STEP 個 token 時提醒一次，避免每輪都提醒。

@@ -18,7 +18,7 @@
           ├──► Explore(Haiku)     ← 搜程式碼。使用者層級,需另裝
           └──► harvester(Sonnet)  ← 挖歷史對話進知識庫。手動觸發
 
-hook :SessionStart 帶入分工慣例、記憶索引、交接筆記;PreCompact／SessionEnd 自動寫交接快照(context 長度提醒預設關閉)
+hook :SessionStart 帶入分工慣例、記憶索引、交接筆記;PreCompact／SessionEnd 自動寫交接快照;UserPromptSubmit context 長度提醒(預設開啟)
 skill:handoff 寫交接筆記;research 查外部資料、附來源、存筆記;usage-stats 量測 context 與子 agent 用量
 ```
 
@@ -77,7 +77,7 @@ worker 從 0.6 的 `low` 改為 `medium`:執行層做錯由主對話收拾的成
 
 ## 省 token 的四個槓桿
 
-0. **對話長度**(實測最大)。21 個 session、約 2,000 次呼叫的實測:主對話每次呼叫的 context 中位數約 24 萬 token,快取讀取約 4.9 億 vs 輸出 240 萬——錢花在每輪重讀舊對話。→ 壓縮前與結束時由腳本自動寫 `handoff-auto.md`;handoff skill 寫下現況;context 長度提醒(10 萬 token、之後每 4 萬)預設關閉,`CHUTORA_CONTEXT_REMIND=1` 或 `~/.claude/chutora/remind` 寫 on 才恢復(固定開銷考量,見「用量儀表實測」);建議另設 `autoCompactWindow: 153000`(約 12 萬自動壓縮),壓縮後自動帶回 handoff(見 0.8 全自動 context 管理)。
+0. **對話長度**(實測最大)。21 個 session、約 2,000 次呼叫的實測:主對話每次呼叫的 context 中位數約 24 萬 token,快取讀取約 4.9 億 vs 輸出 240 萬——錢花在每輪重讀舊對話。→ 壓縮前與結束時由腳本自動寫 `handoff-auto.md`;handoff skill 寫下現況;context 長度提醒(10 萬 token、之後每 4 萬)預設開啟,`CHUTORA_CONTEXT_REMIND=0` 或 `~/.claude/chutora/remind` 寫 off 才關閉;建議另設 `autoCompactWindow: 153000`(約 12 萬自動壓縮),壓縮後自動帶回 handoff(見 0.8 全自動 context 管理)。
 1. **Context 隔離**(複利)。對話中每則訊息在後續每一輪都會重送。30 次工具呼叫留在主對話 = 被反覆計費到對話結束;派給 subagent 則主對話只收摘要。→ **整包派工,不要一件一件派**,每次啟動 subagent 都要重付系統提示與記憶注入。
 2. **模型分層**。線性效果,省的比例約等於價差比例。
 3. **`effort`**。librarian `low`、worker `medium`、worker-hard `high`。依失敗代價配置,不是一律壓低。
@@ -315,7 +315,7 @@ claude-memory/
 
 **SessionStart hook**(matcher `startup|clear|compact`)— 輸出 `guide.md`,再附 `claude-memory/MEMORY.md`(≤120 行)與 `handoff.md`(≤80 行),兩者都略過 HTML 註解與空行。`resume` 不觸發,因為恢復的對話已含先前帶入的內容。
 
-**UserPromptSubmit hook(預設關閉,`CHUTORA_CONTEXT_REMIND=1` 或 `~/.claude/chutora/remind` 為 on 才啟用)** — 從 `transcript_path` 讀主對話(排除 sidechain)最後一次呼叫的 input + cache 讀寫 token;以 10 萬為門檻(預設值集中在 `compact.py` 的 `DEFAULT_REMIND`)、每 4 萬一格,「上次在哪一格」記在 `${CLAUDE_PLUGIN_DATA}/.context-check-state.json`(只比最後兩次呼叫會漏掉回合中途跨門檻的情況)。跨進新的一格才以 `additionalContext` 提醒一次,文字用陳述語氣。
+**UserPromptSubmit hook(預設開啟,`CHUTORA_CONTEXT_REMIND=0` 或 `~/.claude/chutora/remind` 為 off 才關閉;12/08 回測 69 個真實對話:到 10 萬就換新對話比撐到自動壓縮省 8～15%)** — 從 `transcript_path` 讀主對話(排除 sidechain)最後一次呼叫的 input + cache 讀寫 token;以 10 萬為門檻(預設值集中在 `compact.py` 的 `DEFAULT_REMIND`)、每 4 萬一格,「上次在哪一格」記在 `${CLAUDE_PLUGIN_DATA}/.context-check-state.json`(只比最後兩次呼叫會漏掉回合中途跨門檻的情況)。跨進新的一格才以 `additionalContext` 提醒一次,文字用陳述語氣。
 
 ## 0.8 回報選擇題
 
@@ -343,7 +343,7 @@ worker、worker-hard、bulk 的回報前兩行固定:
 
 目標:使用者不需要手動 `/clear`。流程:
 
-1. (僅在提醒開啟時)context 到 10 萬(`DEFAULT_REMIND`,可用 `CONTEXT_REMIND_TOKENS` 覆寫):UserPromptSubmit hook 提醒;預設關閉,改由 PreCompact／SessionEnd 的 `snapshot.py` 純腳本寫 `handoff-auto.md`(時間、分支與最近 3 commit、最近 5 則提示、碰過的檔案、最新待辦),SessionStart 只帶一行指標;有設 `autoCompactWindow` 時,Claude 先依 handoff skill 更新 `handoff.md`,再用一句話告知「約 N k 會自動壓縮、壓縮後自動帶回交接筆記」,不再給 /compact、/rewind 指令選單;沒設才維持三選一可複製指令。
+1. context 到 10 萬(`DEFAULT_REMIND`,可用 `CONTEXT_REMIND_TOKENS` 覆寫):UserPromptSubmit hook 提醒(預設開啟,可關);另外 PreCompact／SessionEnd 的 `snapshot.py` 純腳本寫 `handoff-auto.md`(時間、分支與最近 3 commit、最近 5 則提示、碰過的檔案、最新待辦),SessionStart 只帶一行指標;有設 `autoCompactWindow` 時,Claude 先依 handoff skill 更新 `handoff.md`,再用一句話告知「約 N k 會自動壓縮、壓縮後自動帶回交接筆記」,不再給 /compact、/rewind 指令選單;沒設才維持三選一可複製指令。
 2. 約 12 萬(`autoCompactWindow` 153000 扣 buffer 約 33k;buffer 是作者機器實測、未確認固定,寫入後用 `/context` 確認):Claude Code 自動壓縮。(提醒開啟時)10 萬提醒到 12 萬壓縮之間留 2 萬緩衝寫 handoff。
 3. 壓縮後 SessionStart(matcher `startup|clear|compact`)hook 自動帶回 handoff 全文:專案有 `claude-memory/` 就用它;沒有時從 stdin JSON 的 `transcript_path` 取上層目錄的 `memory/handoff.md`(去掉 HTML 註解與空行,上限 80 行,標題寫明路徑)。仍刻意不帶 auto memory 的 `MEMORY.md`(Claude Code 本來就會帶,重複只會多付費)。
 

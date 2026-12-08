@@ -46,7 +46,7 @@ class Base(unittest.TestCase):
 
     def env(self, **kw):
         e = {k: v for k, v in os.environ.items() if not k.startswith(("CHUTORA_", "LC_", "LANG", "COLUMNS"))}
-        e.update(HOME=str(self.home), CHUTORA_LANG="zh", CLAUDE_PLUGIN_ROOT=str(self.plug))
+        e.update(HOME=str(self.home), CHUTORA_LANG="zh", CLAUDE_PLUGIN_ROOT=str(self.plug), CHUTORA_CONTEXT_REMIND="0")
         e.update(kw)
         return e
 
