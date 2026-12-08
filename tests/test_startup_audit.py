@@ -1,5 +1,7 @@
 """toolprune/startup_audit.py：開場注入的各來源 token 與最後使用日期。一律用暫存目錄與假 HOME。"""
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import tempfile
@@ -81,7 +83,7 @@ class AuditTest(unittest.TestCase):
         tp = self.pdir / "s1.jsonl"
         self.write(tp, self.startup() + [
             tool("Skill", self.now - 3600, skill="plug:alpha"),
-            tool("mcp__figma__a", self.now - 40 * 86400),  # 超過 30 天：有最後使用、近期 0 次
+            tool("mcp__figma__a", self.now - 40.5 * 86400),  # 超過 30 天：有最後使用、近期 0 次（離整天邊界遠，避免時間戳來回轉換的浮點誤差）
         ])
         self.write(self.pdir / "s2" / "subagents" / "agent-x.jsonl", [tool("Agent", self.now - 60, subagent_type="plug:worker")])
         self.write(self.pdir / "s3.jsonl", [{"type": "user", "timestamp": iso(self.now - 10),
@@ -121,7 +123,10 @@ class AuditTest(unittest.TestCase):
 
     def test_no_transcript(self):
         self.assertIsNone(self.m.pick_transcript(str(self.project), str(self.root)))
-        self.assertEqual(self.m.main(["--project", str(self.project), "--root", str(self.root)]), 1)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(self.m.main(["--project", str(self.project), "--root", str(self.root)]), 1)
+        self.assertIn("找不到", buf.getvalue())
 
     def test_broken_lines_are_skipped(self):
         tp = self.pdir / "s1.jsonl"
