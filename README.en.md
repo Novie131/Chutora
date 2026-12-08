@@ -136,7 +136,7 @@ Misunderstanding the task and redoing it is the biggest token waste of all. A li
 | Feature | Trigger | What it does |
 |---|---|---|
 | Loop guard | auto | Reminds you to change direction when the same error keeps repeating (reminds, never blocks); also records per-tool usage counts |
-| `toolprune` | command | Reads the tool-usage record and lists tools or MCP servers that have gone unused and could be turned off. Suggests only, never changes settings; one step to undo |
+| `toolprune` | command | Startup audit: how many tokens each plugin, MCP server, skill, CLAUDE.md and hook injection adds to every new conversation, and when each was last used; lists the unused ones that could be turned off. Suggests only, never changes settings; one step to undo |
 | Weekly recap | auto | The first conversation each week shows one estimated line: the model-price difference delegation saved, plus the tokens trimming and dedup kept out of the context; turn off with `CHUTORA_WEEKLY=0` |
 | `usage-stats` | command | Measures main-conversation context length, per-agent delegation counts, token usage and estimated cost; `--html` outputs a report with daily charts |
 

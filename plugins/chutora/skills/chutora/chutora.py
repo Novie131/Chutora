@@ -428,7 +428,7 @@ def status():
             (hub("mode economy|balanced|quality"), "切換模式：省錢／平衡／品質", "switch mode: economy / balanced / quality"),
             (hub("lang zh|en|auto"), "切換提醒訊息語言", "switch the language of messages"),
             (cmd("harness-tune"), "讓某類任務越做越順", "make a recurring kind of task go smoother"),
-            (cmd("toolprune"), "找出沒用到的工具來省 token", "find unused tools to save tokens"),
+            (cmd("toolprune"), "開場盤點：找出佔 token 又沒用到的外掛／MCP", "startup audit: find unused plugins/MCP that cost tokens"),
             (cmd("route-setup"), "完整設定：狀態列、自動壓縮、記憶庫", "full setup: status line, auto-compact, memory"),
             (hub("trim on|off"), "噪音輸出瘦身開關（原文存在 ~/.claude/chutora/raw/）", "turn noisy-output trimming on/off (originals kept in ~/.claude/chutora/raw/)"),
             (hub("dedup on|off"), "讀檔去重開關（同一段對話重讀沒變的檔案不再重送）", "turn read dedup on/off (unchanged re-reads aren't sent again)"),
