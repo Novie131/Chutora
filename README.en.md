@@ -81,7 +81,7 @@ The first four groups all do one thing: **the main conversation only receives th
 | Feature | Trigger | What it does |
 |---|---|---|
 | `worker` (Sonnet) | delegated | Implementation once the direction is settled: writing or changing code, fixing bugs, adding tests. Must verify before reporting done |
-| `worker-hard` (Sonnet, effort high) | delegated | Used only after worker fails, with the previous failure report attached |
+| `worker-hard` (Opus, effort high) | delegated | Used only after worker fails, with the previous failure report attached |
 | `bulk` (Haiku) | delegated | Heavy reading where only the conclusion matters: many images or frames, long logs, fetching web pages, commands with lots of output, rule-based batch edits |
 | Haiku `Explore` | optional | Code and file search. The built-in Explore runs on Opus when the main conversation does; this one runs on Haiku |
 | Verified reports and failure escalation | auto | Subagents report status and verification in a fixed format; failures escalate in a fixed order with no endless retries; at a fork they stop and ask you |
@@ -248,7 +248,7 @@ The main conversation decides whether to delegate: "do what we just discussed" g
 flowchart LR
   U([You]) --> O{{"Main conversation · Sonnet / Opus<br/>understands, decides, delegates"}}
   O --> W["worker · Sonnet<br/>implements, verifies before reporting"]
-  W -. escalate on failure .-> WH["worker-hard · Sonnet"]
+  W -. escalate on failure .-> WH["worker-hard · Opus"]
   O --> B["bulk · Haiku<br/>heavy reading, returns conclusions"]
   O --> L["librarian · Haiku<br/>searches memory, read-only"]
   O --> HV["harvester · Sonnet<br/>mines past sessions, manual"]
@@ -265,7 +265,7 @@ flowchart LR
 | Component | Model | What it does |
 |---|---|---|
 | worker | Sonnet, effort medium | Work whose direction is already decided: writing code, fixing bugs, adding tests. It must verify before reporting done |
-| worker-hard | Sonnet, effort high | Only used after worker fails; the delegation must include the previous failure report |
+| worker-hard | Opus, effort high | Only used after worker fails; the delegation must include the previous failure report |
 | bulk | Haiku | Reads large amounts of material and returns only conclusions: many images, long logs, web pages, commands with huge output, and mechanical batch edits |
 | librarian | Haiku, effort low | Searches the knowledge base and memory. It has only `Read`, `Glob`, and `Grep`, so it cannot modify anything; it returns verbatim excerpts with their sources, plus which terms it searched and what it did not find |
 | harvester | Sonnet | Mines past conversation transcripts into knowledge-base notes. Only runs when you explicitly ask; it is costly |

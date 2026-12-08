@@ -81,7 +81,7 @@
 | 功能 | 觸發 | 做什麼 |
 |---|---|---|
 | `worker`（Sonnet） | 派工 | 方向已定的實作：寫或改程式、修 bug、補測試。回報完成前必須先驗證 |
-| `worker-hard`（Sonnet，effort high） | 派工 | 只在 worker 失敗後使用，必須附上前次失敗報告 |
+| `worker-hard`（Opus，effort high） | 派工 | 只在 worker 失敗後使用，必須附上前次失敗報告 |
 | `bulk`（Haiku） | 派工 | 大量讀取只回結論：多張圖片或影格、長 log、抓網頁、輸出很多的指令、規則明確的批次修改 |
 | Haiku 版 `Explore` | 選裝 | 搜尋程式碼、找檔案。內建 Explore 會跟著主對話跑 Opus，換成這個改跑 Haiku |
 | 驗證回報與失敗升級 | 自動 | 子 agent 用固定格式回報狀態與驗證結果；失敗依序升級，不會無限重試；遇到岔路會停下來問你 |
@@ -248,7 +248,7 @@
 flowchart LR
   U([你]) --> O{{"主對話 · Sonnet／Opus<br/>理解、判斷、派工"}}
   O --> W["worker · Sonnet<br/>動手實作，先驗證再回報"]
-  W -. 失敗才升級 .-> WH["worker-hard · Sonnet"]
+  W -. 失敗才升級 .-> WH["worker-hard · Opus"]
   O --> B["bulk · Haiku<br/>大量讀取，只回結論"]
   O --> L["librarian · Haiku<br/>查記憶，唯讀"]
   O --> HV["harvester · Sonnet<br/>挖歷史對話，手動觸發"]
@@ -265,7 +265,7 @@ flowchart LR
 | 元件 | 模型 | 做什麼 |
 |---|---|---|
 | worker | Sonnet，effort medium | 方向已定的實作：寫程式、修 bug、補測試。回報完成前必須先驗證 |
-| worker-hard | Sonnet，effort high | 只在 worker 失敗後使用，派工時必須附上前次失敗報告 |
+| worker-hard | Opus，effort high | 只在 worker 失敗後使用，派工時必須附上前次失敗報告 |
 | bulk | Haiku | 大量讀取、只回結論：大量圖片、長 log、網頁、輸出很多的指令，以及機械式的批次修改 |
 | librarian | Haiku，effort low | 查知識庫與記憶。只有 `Read`、`Glob`、`Grep`，什麼都改不了；回傳原文片段與來源，並說明搜過哪些詞、什麼沒找到 |
 | harvester | Sonnet | 把歷史對話逐字稿挖進知識庫筆記。只在你明確要求時才跑，成本不低 |

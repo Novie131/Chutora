@@ -16,7 +16,7 @@
 你 ──► 主對話(Sonnet/Opus)  ← 永遠是大門,負責理解與判斷
             │
             ├──► worker(Sonnet medium)  ← 大改動、要隔離 context 的實作
-            │      └► worker-hard(Sonnet high) ← worker 失敗後的升級
+            │      └► worker-hard(Opus high)   ← worker 失敗後的升級
             ├──► bulk(Haiku)              ← 大量讀取只要結論:圖片、長 log、網頁
             ├──► librarian(Haiku)         ← 查知識庫。唯讀,讀得廣回得精
             ├──► Explore(Haiku,選裝)      ← 搜程式碼。需另裝到 ~/.claude/agents/

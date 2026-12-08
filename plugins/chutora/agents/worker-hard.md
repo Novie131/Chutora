@@ -2,7 +2,7 @@
 name: worker-hard
 description: 僅在 worker 失敗後使用,須附前次失敗報告
 tools: Read, Write, Edit, Glob, Grep, Bash, WebFetch, WebSearch
-model: sonnet
+model: opus
 memory: user
 effort: high
 maxTurns: 40

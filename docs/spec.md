@@ -32,7 +32,7 @@ skill:handoff 寫交接筆記;research 查外部資料、附來源、存筆記;u
 |---|---|---|---|
 | 主對話 | Sonnet(難題切 Opus) | 全部 | 規劃、判斷、派工 |
 | `worker` | Sonnet medium | 讀寫檔案、Bash、網頁 | 執行明確任務,必須驗證,收工寫記憶 |
-| `worker-hard` | Sonnet high | 同 worker | worker 失敗後接手,先分析前次失敗原因 |
+| `worker-hard` | Opus high | 同 worker | worker 失敗後接手,先分析前次失敗原因 |
 | `bulk` | Haiku medium | 讀寫檔案、Bash、網頁 | 看圖、讀長 log、抓網頁、規則明確的批次修改;只回結論 |
 | `librarian` | Haiku low | **唯讀**(Read/Glob/Grep) | 在知識庫檢索,回傳原文片段 |
 | `harvester` | Sonnet | 繼承 | 讀過往 session,萃取成筆記 |
@@ -303,7 +303,7 @@ claude-memory/
 
 ## 0.7 新增元件
 
-**worker-hard**(Sonnet、`effort: high`、`maxTurns: 40`)— 只在 worker 失敗後派,委派時附前次失敗報告。先分析失敗原因(方法錯/資訊不足/規劃有問題),不重複已失敗的方法;判斷是規劃問題就停下回報。收工把「前次為什麼失敗」寫進記憶的已知的坑。
+**worker-hard**(Opus、`effort: high`、`maxTurns: 40`)— 只在 worker 失敗後派,委派時附前次失敗報告。先分析失敗原因(方法錯/資訊不足/規劃有問題),不重複已失敗的方法;判斷是規劃問題就停下回報。收工把「前次為什麼失敗」寫進記憶的已知的坑。
 
 **worker 的新增指令** — 完成後必須驗證;同一問題 3 次失敗即停;回報格式:做了什麼 / 驗證方式與結果 / 未解決與已嘗試的方法。
 
