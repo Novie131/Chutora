@@ -174,5 +174,139 @@ class PostToolTest(unittest.TestCase):
         self.assertEqual(r.stdout, "")
 
 
+class DelegateNudgeTest(unittest.TestCase):
+    """交接提醒：Opus 主對話、context ≥ 6 萬、同一則提示第 3 次親手寫入時提醒一次。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        self.n = 0
+
+    def env(self, **extra):
+        env = os.environ.copy()
+        env.update(HOME=str(self.home), CLAUDE_PLUGIN_DATA=str(self.tmp / "data"), CHUTORA_LANG="zh")
+        env.pop("CHUTORA_DELEGATE", None)
+        env["CHUTORA_DELEGATE_AB"] = "0"   # 預設測「會提醒」的行為；隨機分組另外測
+        env.update(extra)
+        return env
+
+    def call(self, name="Edit", inp=None):
+        self.n += 1
+        return {"name": name, "input": inp if inp is not None else {"file_path": f"/x/f{self.n}.py"},
+                "id": f"tu{self.n}"}
+
+    def write(self, rows, model="claude-opus-5-5", ctx=100000, prompt="改一下", calls=()):
+        """rows：先前的列；最後補一則使用者提示和 calls 裡每個工具呼叫各一則 assistant 訊息。"""
+        rows = list(rows) + [{"type": "user", "uuid": f"u-{prompt}", "message": {"content": prompt}}]
+        for c in calls:
+            rows.append({"type": "assistant", "message": {
+                "id": "m" + c["id"], "model": model,
+                "usage": {"input_tokens": 1, "cache_read_input_tokens": ctx - 1},
+                "content": [dict(type="tool_use", **c)]}})
+            rows.append({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": c["id"], "content": "ok"}]}})
+        return rows
+
+    def hook(self, rows, tool="Edit", inp=None, session="d", **env):
+        tp = self.tmp / f"t-{session}.jsonl"
+        tp.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n")
+        payload = {"session_id": session, "tool_name": tool, "transcript_path": str(tp),
+                   "tool_input": inp if inp is not None else {"file_path": "/x/a.py"},
+                   "tool_response": {"content": "ok"}, "cwd": str(self.tmp)}
+        out = subprocess.run([sys.executable, str(POST_TOOL)], input=json.dumps(payload), text=True,
+                             capture_output=True, env=self.env(**env), timeout=30).stdout
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+
+    def test_third_write_nudges_once_per_prompt(self):
+        rows = self.write([], calls=[self.call(), self.call()])
+        self.assertEqual(self.hook(rows), "")                       # 第 2 次：不提醒
+        rows = self.write([], calls=[self.call(), self.call(), self.call()])
+        msg = self.hook(rows)
+        self.assertIn("chutora:worker", msg)
+        self.assertIn("第 3 次", msg)
+        self.assertIn("約 10 萬", msg)
+        rows4 = rows + self.write([], calls=[self.call()])[1:]       # 同一則提示的第 4 次
+        self.assertEqual(self.hook(rows4), "")
+        nxt = rows4 + self.write([], prompt="下一則", calls=[self.call(), self.call(), self.call()])
+        self.assertIn("chutora:worker", self.hook(nxt))              # 新提示重新計算
+
+    def test_conditions_that_stay_silent(self):
+        three = lambda: [self.call(), self.call(), self.call()]
+        cases = {
+            "sonnet": (self.write([], model="claude-sonnet-5-5", calls=three()), {}),
+            "short context": (self.write([], ctx=40000, calls=three()), {}),
+            "already delegated": (self.write([], calls=[self.call("Agent", {"prompt": "x"})] + three()), {}),
+            "read-only bash": (self.write([], calls=[self.call("Bash", {"command": "cat a | grep b"})
+                                                     for _ in range(4)]), {}),
+            "switched off": (self.write([], calls=three()), {"CHUTORA_DELEGATE": "0"}),
+        }
+        for i, (label, (rows, env)) in enumerate(cases.items()):
+            tool, inp = ("Bash", {"command": "ls"}) if label == "read-only bash" else ("Edit", None)
+            self.assertEqual(self.hook(rows, tool=tool, inp=inp, session=f"c{i}", **env), "", label)
+
+    def test_subagent_calls_never_nudge(self):
+        rows = self.write([], calls=[self.call(), self.call(), self.call()])
+        tp = self.tmp / "t-sub.jsonl"
+        tp.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+        payload = {"session_id": "sub", "agent_id": "ag1", "tool_name": "Edit", "transcript_path": str(tp),
+                   "tool_input": {"file_path": "/x/a.py"}, "tool_response": {"content": "ok"}}
+        out = subprocess.run([sys.executable, str(POST_TOOL)], input=json.dumps(payload), text=True,
+                             capture_output=True, env=self.env(), timeout=30).stdout
+        self.assertEqual(out, "")
+
+    def test_writing_bash_counts_and_thresholds_are_tunable(self):
+        rows = self.write([], calls=[self.call("Bash", {"command": "sed -i s/a/b/ f.py"}), self.call()])
+        self.assertEqual(self.hook(rows, session="t1"), "")
+        self.assertIn("chutora:worker", self.hook(rows, session="t2", CHUTORA_DELEGATE_EDITS="2"))
+        rows = self.write([], ctx=30000, calls=[self.call(), self.call(), self.call()])
+        self.assertIn("chutora:worker", self.hook(rows, session="t3", CHUTORA_DELEGATE_CTX="20000"))
+
+    def test_english_message(self):
+        rows = self.write([], calls=[self.call(), self.call(), self.call()])
+        msg = self.hook(rows, session="en", CHUTORA_LANG="en")
+        self.assertIn("chutora:worker", msg)
+        self.assertIn("made 3 edits", msg)
+
+    def observations(self):
+        recs = []
+        for f in (self.home / ".claude" / "chutora" / "projects").glob("*/observations.jsonl"):
+            recs += [json.loads(l) for l in f.read_text().splitlines() if l.strip()]
+        return [r for r in recs if r.get("signal") == "delegate_nudge"]
+
+    def test_ab_split_records_both_arms_and_only_nudge_arm_sees_message(self):
+        got = {}
+        for i in range(24):
+            rows = self.write([], prompt=f"p{i}", calls=[self.call(), self.call(), self.call()])
+            got[f"ab{i}"] = self.hook(rows, session=f"ab{i}", CHUTORA_DELEGATE_AB="1")
+        recs = {r["session"]: r for r in self.observations()}
+        self.assertEqual(set(recs), set(got))
+        arms = {r["arm"] for r in recs.values()}
+        self.assertEqual(arms, {"nudge", "control"})
+        for sess, msg in got.items():
+            r = recs[sess]
+            self.assertEqual(bool(msg), r["arm"] == "nudge", sess)
+            self.assertEqual((r["count"], r["ctx"], r["model"]), (3, 100000, "claude-opus-5-5"))
+            self.assertTrue(r["turn"].startswith("u-p"))
+
+    def test_ab_arm_is_deterministic_per_turn(self):
+        rows = self.write([], prompt="same", calls=[self.call(), self.call(), self.call()])
+        self.hook(rows, session="det", CHUTORA_DELEGATE_AB="1")
+        (self.tmp / "data" / ".delegate-nudge-state.json").unlink()   # 清掉「已提醒」再來一次
+        self.hook(rows, session="det", CHUTORA_DELEGATE_AB="1")
+        arms = [r["arm"] for r in self.observations()]
+        self.assertEqual(len(arms), 2)
+        self.assertEqual(arms[0], arms[1])
+
+    def test_unreadable_transcript_is_silent(self):
+        payload = {"session_id": "x", "tool_name": "Edit", "transcript_path": str(self.tmp / "missing.jsonl"),
+                   "tool_input": {"file_path": "/x/a.py"}, "tool_response": {"content": "ok"}}
+        r = subprocess.run([sys.executable, str(POST_TOOL)], input=json.dumps(payload), text=True,
+                           capture_output=True, env=self.env(), timeout=30)
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+
 if __name__ == "__main__":
     unittest.main()

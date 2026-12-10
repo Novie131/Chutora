@@ -13,6 +13,7 @@ description: Chutora 入口:狀態、doctor、模式、語言、各項開關、a
 - `mode [economy|balanced|quality]`（或「模式 省錢／平衡／品質」）→ 查看或切換模式
 - `trim [on|off]`（或「瘦身」）→ 查看或切換噪音輸出瘦身
 - `dedup [on|off]`（或「去重」）→ 查看或切換讀檔去重
+- `delegate [on|off]`（或「交接提醒」）→ 查看或切換交接提醒（Opus 主對話同一則提示親手動手第 3 次時，建議交給 worker）
 - `mcp-trim [on|off]` → 查看或切換 MCP 輸出瘦身；`mcp-trim exclude|include <server>` 讓某個 server 完全不瘦身／恢復；`mcp-trim text on|off` 純文字也瘦身（預設不瘦）
 - `guard [on|off|rules]`（或「守門」）→ 危險守門（實驗中）：查看、開關、列出規則
 - `observe [on|off]`（或「觀察」）→ 觀察紀錄（實驗中）：查看或開關；`observe privacy [strict|normal]` 查看或切換隱私（strict 時你的糾正與選擇只記長度）
@@ -30,4 +31,4 @@ description: Chutora 入口:狀態、doctor、模式、語言、各項開關、a
 - ask：腳本只印步驟；你接著真的去問（用 AskUserQuestion，題數照腳本寫的上限），問完把答案寫成任務說明，再繼續原本的工作。只有主對話能反問，子 agent 不行。
 - ok／undo：上方若已有「Chutora 已依使用者這則訊息處理」的提示，代表 hook 已經處理好，直接轉告結果，不要再執行腳本。`ok … auto` 只能由使用者本人回覆，你自己跑會被守門攔下（正常，不要繞過）。
 - guard／observe／decide off：危險守門會把「關掉守門或觀察」當成要問的動作，跳出確認是正常的，由使用者決定；不要換別的方法繞過。
-- 腳本只讀紀錄、只寫 `~/.claude/chutora/` 底下自己的設定檔（`mode`、`lang`、`trim`、`dedup`、`mcp-trim`、`mcp-trim-exclude`、`mcp-trim-text`、`ask`、`guard`、`observe`、`observe-privacy`、`decide`），不碰 settings.json；`ok`／`undo` 會寫決策與變更紀錄、`undo` 會還原檔案。
+- 腳本只讀紀錄、只寫 `~/.claude/chutora/` 底下自己的設定檔（`mode`、`lang`、`trim`、`dedup`、`delegate`、`mcp-trim`、`mcp-trim-exclude`、`mcp-trim-text`、`ask`、`guard`、`observe`、`observe-privacy`、`decide`），不碰 settings.json；`ok`／`undo` 會寫決策與變更紀錄、`undo` 會還原檔案。

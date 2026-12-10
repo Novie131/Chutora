@@ -6,10 +6,19 @@
    主對話（不是子 agent）用的是 Sonnet 時，再附一句：卡住就照「寫交接 → 開新對話 → /model opus」換 Opus。
    不叫它在原對話中途切模型：快取綁模型，整段 context 會用 Opus 價重寫（10 萬 token 約 $1，開新對話約 $0.36）。
 2) 工具用量記錄：記下每個工具被用過（給 toolprune 判斷哪些工具長期沒用到）。
+3) 交接提醒（delegate nudge）：主對話是 Opus、context ≥ 6 萬、同一則提示裡已經第 3 次親手改檔或跑會寫入的指令，
+   而且這一輪還沒叫過子 agent 時，提醒一次：方向已定的實作交給 chutora:worker。每則提示最多一次，只提醒不擋。
+   依據（2026-11-09～12-09 實測）：Opus 主對話親手動手占總成本 57%，每次約 $0.109（context 中位數 11 萬）；
+   Sonnet worker 每次約 $0.053。門檻：CHUTORA_DELEGATE_CTX（預設 60000）、CHUTORA_DELEGATE_EDITS（預設 3）；
+   關閉：CHUTORA_DELEGATE=0 或 /chutora delegate off。
+   隨機分組（預設開）：符合條件的每一輪以 session＋提示的雜湊分到 nudge（真的提醒）或 control（不提醒、只記錄），
+   兩組都在觀察紀錄寫 delegate_nudge（arm、ctx、count、tool_use_id），同一段時間比較才不受任務組成影響。
+   分析：claude-memory/experiments/2026-12-11-delegate-ab/analyze.py。CHUTORA_DELEGATE_AB=0 改成每次都提醒。
 
 設計取自 microsoft/TokenEconomizer：只透過 agent 本來就會讀的 context 作用、
 保護任務成功（只在真的卡住才介入）、每個動作可逆（純提醒）。
 """
+import hashlib
 import json
 import os
 import re
@@ -18,9 +27,10 @@ from datetime import date
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
-    from compact import lang
+    from compact import lang, hub
 except Exception:
     lang = lambda: "en"  # noqa: E731
+    hub = lambda sub="": ("/chutora " + sub).rstrip()  # noqa: E731
 
 THRESHOLD = int(os.environ.get("LOOP_GUARD_REPEAT") or 3)   # 同一錯誤重複幾次才提醒
 SESS_CAP = 200          # 用量記錄最多留幾個 session id
@@ -30,6 +40,11 @@ SIG_CAP = 60            # 每個 session 最多追蹤幾種錯誤簽章
 STATE_DIR = os.environ.get("CLAUDE_PLUGIN_DATA") or os.path.expanduser("~/.claude/hooks")
 USAGE_PATH = os.path.join(STATE_DIR, ".tool-usage.json")
 LOOP_PATH = os.path.join(STATE_DIR, ".loop-guard-state.json")
+DELEGATE_PATH = os.path.join(STATE_DIR, ".delegate-nudge-state.json")
+
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+AGENT_TOOLS = {"Agent", "Task"}
+TAIL_BYTES = 1 << 20    # 交接提醒只讀 transcript 檔尾 1MB
 
 ERROR_MARKERS = (
     "error", "exception", "traceback", "failed", "failure", "cannot",
@@ -217,6 +232,162 @@ def check_loop(tool_name, resp, text, session_id, sonnet_main=False):
     return msg
 
 
+def _int_env(name, default):
+    try:
+        return int(os.environ.get(name) or default)
+    except ValueError:
+        return default
+
+
+def delegate_enabled():
+    if os.environ.get("CHUTORA_DELEGATE", "").strip() == "0":
+        return False
+    try:
+        from trim import cfg_file
+        return cfg_file("delegate") != "off"
+    except Exception:
+        return True
+
+
+def is_real_prompt(d):
+    """使用者自己打的提示（不是工具結果、不是系統注入）。"""
+    if d.get("type") != "user" or d.get("isSidechain") or d.get("isMeta"):
+        return False
+    c = (d.get("message") or {}).get("content")
+    if isinstance(c, str):
+        return bool(c.strip())
+    if isinstance(c, list):
+        kinds = {x.get("type") for x in c if isinstance(x, dict)}
+        return "text" in kinds and "tool_result" not in kinds
+    return False
+
+
+def is_write_call(name, inp):
+    if name in EDIT_TOOLS:
+        return True
+    if name != "Bash":
+        return False
+    cmd = (inp or {}).get("command") if isinstance(inp, dict) else None
+    if not isinstance(cmd, str) or not cmd.strip():
+        return False
+    try:
+        from guard import is_read_only_command
+        return not is_read_only_command(cmd)
+    except Exception:
+        return True
+
+
+def turn_stats(transcript_path):
+    """讀主對話這一輪（最後一則使用者提示之後）的狀況：
+    (模型, context token 數, 寫入類工具呼叫次數, 有沒有叫子 agent, 這則提示的鍵)。讀不到回傳 None。"""
+    try:
+        with open(transcript_path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - TAIL_BYTES))
+            raw = f.read().split(b"\n")
+    except (OSError, TypeError):
+        return None
+    if size > TAIL_BYTES:
+        raw = raw[1:]   # 第一行可能被切斷
+    rows = []
+    for ln in raw:
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and not d.get("isSidechain"):
+            rows.append(d)
+    start, key = 0, "tail"
+    for i in range(len(rows) - 1, -1, -1):
+        if is_real_prompt(rows[i]):
+            start, key = i + 1, str(rows[i].get("uuid") or rows[i].get("timestamp") or i)
+            break
+    model, ctx, writes, delegated, seen = "", 0, 0, False, set()
+    for d in rows[start:]:
+        if d.get("type") != "assistant":
+            continue
+        m = d.get("message") or {}
+        mo = m.get("model")
+        if isinstance(mo, str) and mo and not mo.startswith("<"):
+            model = mo.lower()
+        u = m.get("usage") or {}
+        c = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+        if c:
+            ctx = c
+        for x in m.get("content") or []:
+            if not isinstance(x, dict) or x.get("type") != "tool_use" or x.get("id") in seen:
+                continue
+            seen.add(x.get("id"))
+            if x.get("name") in AGENT_TOOLS:
+                delegated = True
+            elif is_write_call(x.get("name"), x.get("input")):
+                writes += 1
+    return model, ctx, writes, delegated, key
+
+
+def delegate_message(ctx, writes, en):
+    k = max(1, round(ctx / 10000))
+    if en:
+        return (f"[Chutora] This turn the main conversation (Opus, context ~{k * 10}k tokens) has now made "
+                f"{writes} edits or write commands itself. If what remains is implementation whose direction is settled (several "
+                "files, tests, running until they pass), write a short brief and hand it to the chutora:worker agent "
+                "(Sonnet with a fresh, short context; each step costs about half). Keep judging and reviewing here. "
+                "If only one or two small edits remain, just finish them: a hand-off would cost more. "
+                f"(Shown once per prompt; turn off with {hub('delegate off')}.)")
+    return (f"[Chutora] 這一輪主對話（Opus，context 約 {k} 萬）已經第 {writes} 次親手改檔或跑會寫入的指令。"
+            "如果剩下的是方向已定的實作（改好幾個檔、補測試、跑到測試過），寫一份精簡交接交給 chutora:worker"
+            "（Sonnet、從短 context 開始，每一步約便宜一半），主對話留著做判斷與驗收。"
+            "只剩一兩個小改動就直接做完，交接反而比較貴。"
+            f"（每則提示只提醒一次；關閉：{hub('delegate off')}）")
+
+
+def ab_arm(session_id, key):
+    """隨機分組：同一輪永遠同一組（雜湊決定，可重現）；CHUTORA_DELEGATE_AB=0 時一律 nudge。"""
+    if os.environ.get("CHUTORA_DELEGATE_AB", "").strip() == "0":
+        return "nudge"
+    h = hashlib.sha256(f"{session_id}|{key}".encode()).digest()
+    return "nudge" if h[0] % 2 == 0 else "control"
+
+
+def check_delegate(data, tool_name):
+    if tool_name not in EDIT_TOOLS and tool_name != "Bash":
+        return None
+    if data.get("agent_id") or not delegate_enabled():
+        return None
+    if not is_write_call(tool_name, data.get("tool_input")):
+        return None
+    st = turn_stats(data.get("transcript_path"))
+    if not st:
+        return None
+    model, ctx, writes, delegated, key = st
+    if "opus" not in model or delegated:
+        return None
+    if ctx < _int_env("CHUTORA_DELEGATE_CTX", 60000) or writes < _int_env("CHUTORA_DELEGATE_EDITS", 3):
+        return None
+    session_id = data.get("session_id") or data.get("sessionId") or "_none"
+    state = load(DELEGATE_PATH)
+    order = [s for s in state.get("_order", []) if s != session_id] + [session_id]
+    if state.get(session_id) == key:
+        return None
+    state[session_id] = key
+    for old in order[:-LG_SESS_CAP]:
+        state.pop(old, None)
+    state["_order"] = order[-LG_SESS_CAP:]
+    save(DELEGATE_PATH, state)
+    arm = ab_arm(session_id, key)
+    try:
+        from observe import append, now
+        append({"ts": now(), "session": session_id, "agent": "main", "signal": "delegate_nudge",
+                "arm": arm, "tool": tool_name, "ctx": ctx, "count": writes, "turn": key,
+                "tool_use_id": data.get("tool_use_id"), "model": model}, data.get("cwd"))
+    except Exception:
+        pass
+    if arm != "nudge":
+        return None
+    return delegate_message(ctx, writes, lang() == "en")
+
+
 def main():
     try:
         data = json.load(sys.stdin)
@@ -242,6 +413,13 @@ def main():
         msg = check_loop(tool_name, resp, text, session_id, sonnet_main)
     except Exception:
         msg = None
+
+    try:
+        nudge = check_delegate(data, tool_name)
+    except Exception:
+        nudge = None
+    if nudge:
+        msg = (msg + "\n\n" + nudge) if msg else nudge
 
     if msg:
         print(json.dumps({"hookSpecificOutput": {
