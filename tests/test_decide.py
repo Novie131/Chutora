@@ -1,6 +1,9 @@
 """決策引擎（plugins/chutora/hooks/decide.py）的測試：公式、平滑、冷啟動、相似度、校準、門檻與模式。"""
 import json
 import os
+
+# 效果實驗（ab.py）預設會把一半的動作分到對照組；這裡測的是機制本身，固定關掉。分組另外在 test_ab.py 測
+os.environ["CHUTORA_AB"] = "0"
 import subprocess
 import sys
 import tempfile

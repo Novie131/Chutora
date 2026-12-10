@@ -1,5 +1,9 @@
 """固定開銷預算：guide、modes、skills／agents description 不准再長回去（用 usage.est_tokens 量）。"""
 import glob
+import os
+
+# 效果實驗（ab.py）預設會把一半的動作分到對照組；這裡測的是機制本身，固定關掉。分組另外在 test_ab.py 測
+os.environ["CHUTORA_AB"] = "0"
 import sys
 import unittest
 from pathlib import Path

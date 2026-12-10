@@ -11,14 +11,12 @@
    依據（2026-11-09～12-09 實測）：Opus 主對話親手動手占總成本 57%，每次約 $0.109（context 中位數 11 萬）；
    Sonnet worker 每次約 $0.053。門檻：CHUTORA_DELEGATE_CTX（預設 60000）、CHUTORA_DELEGATE_EDITS（預設 3）；
    關閉：CHUTORA_DELEGATE=0 或 /chutora delegate off。
-   隨機分組（預設開）：符合條件的每一輪以 session＋提示的雜湊分到 nudge（真的提醒）或 control（不提醒、只記錄），
-   兩組都在觀察紀錄寫 delegate_nudge（arm、ctx、count、tool_use_id），同一段時間比較才不受任務組成影響。
-   分析：claude-memory/experiments/2026-12-11-delegate-ab/analyze.py。CHUTORA_DELEGATE_AB=0 改成每次都提醒。
+   效果實驗（ab.py，預設開）：每則提示隨機分到 on（提醒）或 off（不提醒、只記錄），/chutora ab report 比較兩組。
+   CHUTORA_DELEGATE_AB=0 或 CHUTORA_AB_SKIP=delegate 改成每次都提醒。
 
 設計取自 microsoft/TokenEconomizer：只透過 agent 本來就會讀的 context 作用、
 保護任務成功（只在真的卡住才介入）、每個動作可逆（純提醒）。
 """
-import hashlib
 import json
 import os
 import re
@@ -176,7 +174,7 @@ def opus_hint(level, en):
             "在新對話一開始輸入 /model opus。不要建議在這個對話中途 /model：快取綁模型，整段 context 會用 Opus 價格重寫。")
 
 
-def check_loop(tool_name, resp, text, session_id, sonnet_main=False):
+def check_loop(tool_name, resp, text, session_id, sonnet_main=False, data=None):
     if not looks_like_error(resp, text):
         return None
     sig = signature(tool_name, text)
@@ -226,6 +224,13 @@ def check_loop(tool_name, resp, text, session_id, sonnet_main=False):
             "這通常代表卡在同一條路上。建議換個方向：退一步重新理解問題、"
             "換一種做法，或把情況回報給使用者，而不是再用同樣方式重試。"
         )
+    if msg and data is not None:
+        try:  # 效果實驗：以「這個 session 的這種錯誤」為單位，兩段提醒同一組
+            import ab
+            if not ab.gate("loop", data, sig, level=nudged[sig], count=count):
+                msg = None
+        except Exception:
+            pass
     if msg and sonnet_main:
         msg += opus_hint(nudged[sig], en)
     save(LOOP_PATH, st)
@@ -342,14 +347,6 @@ def delegate_message(ctx, writes, en):
             f"（每則提示只提醒一次；關閉：{hub('delegate off')}）")
 
 
-def ab_arm(session_id, key):
-    """隨機分組：同一輪永遠同一組（雜湊決定，可重現）；CHUTORA_DELEGATE_AB=0 時一律 nudge。"""
-    if os.environ.get("CHUTORA_DELEGATE_AB", "").strip() == "0":
-        return "nudge"
-    h = hashlib.sha256(f"{session_id}|{key}".encode()).digest()
-    return "nudge" if h[0] % 2 == 0 else "control"
-
-
 def check_delegate(data, tool_name):
     if tool_name not in EDIT_TOOLS and tool_name != "Bash":
         return None
@@ -375,16 +372,12 @@ def check_delegate(data, tool_name):
         state.pop(old, None)
     state["_order"] = order[-LG_SESS_CAP:]
     save(DELEGATE_PATH, state)
-    arm = ab_arm(session_id, key)
-    try:
-        from observe import append, now
-        append({"ts": now(), "session": session_id, "agent": "main", "signal": "delegate_nudge",
-                "arm": arm, "tool": tool_name, "ctx": ctx, "count": writes, "turn": key,
-                "tool_use_id": data.get("tool_use_id"), "model": model}, data.get("cwd"))
+    try:  # 效果實驗：以提示為單位，一半提醒、一半只記錄（ab.py）
+        import ab
+        if not ab.gate("delegate", data, key, tool=tool_name, ctx=ctx, count=writes, turn=key, model=model):
+            return None
     except Exception:
         pass
-    if arm != "nudge":
-        return None
     return delegate_message(ctx, writes, lang() == "en")
 
 
@@ -410,7 +403,7 @@ def main():
         sonnet_main = False
         if looks_like_error(resp, text) and not data.get("agent_id"):
             sonnet_main = "sonnet" in main_model(data.get("transcript_path"))
-        msg = check_loop(tool_name, resp, text, session_id, sonnet_main)
+        msg = check_loop(tool_name, resp, text, session_id, sonnet_main, data)
     except Exception:
         msg = None
 

@@ -75,6 +75,13 @@ def process(data):
         kind = "unsure"
     else:
         return None
+    if kind == "unsure":  # 使用者明確說「先問我」時照做，不做實驗
+        try:
+            import ab
+            if not ab.gate("ask", data, ab.prompt_unit(data), kind=kind):
+                return None
+        except Exception:
+            pass
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                    "additionalContext": message(kind, MAX_Q.get(mode(), 4))}}
 

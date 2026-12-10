@@ -32,7 +32,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from trim import add_stats, cfg_file, conf_dir  # noqa: E402
+from trim import ab_gate, add_stats, cfg_file, conf_dir  # noqa: E402
 
 try:
     import observe
@@ -195,7 +195,8 @@ def process_device(data):
     out = None
     if prev and prev.get("hash") == h and prev.get("id"):
         ids = chain_tool_ids(transcript_for(data))
-        if ids is not None and prev["id"] in ids:
+        if ids is not None and prev["id"] in ids and ab_gate(
+                "dedup", data, tuid or key, saved_chars=len(text), kind="device", n=int(prev.get("n", 1)) + 1):
             prev["n"] = int(prev.get("n", 1)) + 1
             stub_text = device_stub(prev["n"], prev.get("t") or now)
             prev["t"] = now
@@ -238,7 +239,8 @@ def process(data):
     out = None
     if prev and prev.get("hash") == h and prev.get("id"):
         ids = chain_tool_ids(transcript_for(data))
-        if ids is not None and prev["id"] in ids:
+        if ids is not None and prev["id"] in ids and ab_gate(
+                "dedup", data, tuid or key, saved_chars=len(content), kind="read", n=int(prev.get("n", 1)) + 1):
             prev["n"] = int(prev.get("n", 1)) + 1
             text = stub(f.get("filePath") or ti.get("file_path"), prev["n"], prev["id"])
             new_file = dict(f, content=text, numLines=1)

@@ -2,7 +2,7 @@
 """/chutora 的腳本：狀態總覽、安裝健檢、模式與語言切換。只用標準函式庫。
 
 用法：chutora.py [status] | doctor | mode [economy|balanced|quality] | lang [zh|en|auto]
-      | trim|dedup|delegate|mcp-trim [on|off] | mcp-trim exclude|include <server> | mcp-trim text on|off
+      | trim|dedup|delegate|ab|mcp-trim [on|off] | ab report | mcp-trim exclude|include <server> | mcp-trim text on|off
       | ask [on|off] | guard [on|off|rules] | observe [on|off] | observe privacy [strict|normal]
       | changes [N] | ok <id|all> [auto|ask] | undo <id> | decide [on|off|stats]
 status 與 doctor 唯讀；其他子指令只寫 ~/.claude/chutora/ 底下自己的設定檔。
@@ -208,6 +208,8 @@ TOGGLES = {  # 子指令 → (設定檔名, 環境變數, 中文名, 英文名)
     "guard": ("guard", "CHUTORA_GUARD", "危險守門", "Danger guard"),
     "observe": ("observe", "CHUTORA_OBSERVE", "觀察紀錄", "Observation log"),
     "decide": ("decide", "CHUTORA_DECIDE", "決策引擎自動執行", "Decision engine auto-run"),
+    "ab": ("ab", "CHUTORA_AB", "效果實驗（隨機一半照常、一半對照，量每個功能有沒有用）",
+           "Effect experiments (random half on, half control, to measure each feature)"),
     "delegate": ("delegate", "CHUTORA_DELEGATE", "交接提醒（Opus 親手動手第 3 次時建議交給 worker）",
                  "Delegate nudge (suggest chutora:worker on Opus's 3rd own edit in a prompt)"),
 }
@@ -416,6 +418,7 @@ def status():
             (hub("trim on|off"), tk_zh("噪音輸出瘦身開關"), tk_en("turn noisy-output trimming on/off")),
             (hub("dedup on|off"), tk_zh("讀檔去重開關（同一段對話重讀沒變的檔案不再重送）"), tk_en("turn read dedup on/off (unchanged re-reads aren't sent again)")),
             (hub("delegate on|off"), tk_zh("交接提醒開關（Opus 主對話親手動手第 3 次時，建議交給 worker）"), tk_en("delegate nudge on/off (on Opus's 3rd own edit in a prompt, suggest chutora:worker)")),
+            (hub("ab report"), tk_zh("效果實驗報告：每個功能隨機一半照常、一半對照，看哪些真的省到"), tk_en("effect report: each feature runs on half the time, see which ones actually save")),
             (hub("mcp-trim on|off"), tk_zh("MCP 輸出瘦身開關（只瘦 JSON 長陣列與重複項）"), tk_en("turn MCP output trimming on/off (long JSON lists and repeats only)")),
             (hub("mcp-trim exclude|include <server>"), tk_zh("某個 MCP server 完全不瘦身／恢復"), tk_en("never trim one MCP server / undo")),
             (hub("guard on|off|rules"), tk_zh("危險守門開關與規則清單（實驗中）"), tk_en("danger guard switch and rule list (experimental)")),
@@ -436,6 +439,7 @@ def status():
             (hub("trim on|off"), "噪音輸出瘦身開關（原文存在 ~/.claude/chutora/raw/）", "turn noisy-output trimming on/off (originals kept in ~/.claude/chutora/raw/)"),
             (hub("dedup on|off"), "讀檔去重開關（同一段對話重讀沒變的檔案不再重送）", "turn read dedup on/off (unchanged re-reads aren't sent again)"),
             (hub("delegate on|off"), "交接提醒開關（Opus 主對話親手動手第 3 次時，建議交給 worker）", "delegate nudge on/off (on Opus's 3rd own edit in a prompt, suggest chutora:worker)"),
+            (hub("ab report"), "效果實驗報告：每個功能隨機一半照常、一半對照，看哪些真的省到", "effect report: each feature runs on half the time, see which ones actually save"),
             (hub("mcp-trim on|off"), "MCP 輸出瘦身開關（只瘦 JSON 長陣列與重複項）", "turn MCP output trimming on/off (long JSON lists and repeats only)"),
             (hub("mcp-trim exclude|include <server>"), "某個 MCP server 完全不瘦身／恢復", "never trim one MCP server / undo"),
             (hub("guard on|off|rules"), "危險守門開關與規則清單（實驗中）", "danger guard switch and rule list (experimental)"),
@@ -891,6 +895,14 @@ def main(argv):
         return toggle("dedup", rest)
     if sub in ("delegate", "交接提醒"):
         return toggle("delegate", rest)
+    if sub in ("ab", "實驗", "效果實驗"):
+        if rest.lower() in ("report", "報告"):
+            r = hook_mod("abreport")
+            if not r:
+                print(T("找不到 abreport.py（hooks 目錄）。", "abreport.py not found (hooks directory)."))
+                return 1
+            return r.main(argv[2:])
+        return toggle("ab", rest)
     if sub in ("mcp-trim", "mcptrim", "mcp"):
         if rest.lower() in ("exclude", "include", "text"):
             return mcp_sub(rest.lower(), argv[2] if len(argv) > 2 else "")
@@ -927,8 +939,8 @@ def main(argv):
             print(T(f"找不到 ledger.py（hooks 沒裝好？先跑 {hub('doctor')}）。", f"ledger.py not found (hooks missing? run {hub('doctor')})."))
             return 1
         return led.main(argv[1:], L)
-    print(T(f"不認得的指令：{sub}。可用：status、doctor、mode、trim、dedup、delegate、mcp-trim、ask、guard、observe、changes、ok、undo、decide、lang、ledger。",
-            f"Unknown command: {sub}. Available: status, doctor, mode, trim, dedup, delegate, mcp-trim, ask, guard, observe, changes, ok, undo, decide, lang, ledger."))
+    print(T(f"不認得的指令：{sub}。可用：status、doctor、mode、trim、dedup、delegate、ab、mcp-trim、ask、guard、observe、changes、ok、undo、decide、lang、ledger。",
+            f"Unknown command: {sub}. Available: status, doctor, mode, trim, dedup, delegate, ab, mcp-trim, ask, guard, observe, changes, ok, undo, decide, lang, ledger."))
     return 2
 
 

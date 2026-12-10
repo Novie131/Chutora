@@ -24,7 +24,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from trim import add_stats, cfg_file, conf_dir, mode, observe_trimmed, save_raw_text, shrink  # noqa: E402
-from trim import classify, enabled as bash_trim_enabled, note as bash_note  # noqa: E402
+from trim import ab_gate, classify, drop_raw, enabled as bash_trim_enabled, note as bash_note  # noqa: E402
 
 # Cowork 在使用者電腦上跑指令的工具。輸出是純文字的 shell 結果，比照 Bash 瘦身（開關也跟 Bash 瘦身一樣）。
 DEVICE_SHELL = re.compile(r"^mcp__.+__device_bash$")
@@ -217,6 +217,9 @@ def process_device(data, resp, shape, blocks):
     saved = before - len(json.dumps(new_resp, ensure_ascii=False))
     if saved <= 0:
         return None
+    if not ab_gate("trim", data, data.get("tool_use_id") or cmd, saved_chars=saved, orig_chars=before, kind="device"):
+        drop_raw(path)
+        return None
     add_stats(saved, "device", session_id=data.get("session_id"))
     observe_trimmed(data, before, saved, "device")
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedMCPToolOutput": new_resp}}
@@ -276,6 +279,10 @@ def process(data):
         new_resp = blocks2 if shape == "list" else dict(new_resp, content=blocks2)
     saved = total_before - len(json.dumps(new_resp, ensure_ascii=False))
     if saved <= 0:
+        return None
+    if not ab_gate("mcp-trim", data, data.get("tool_use_id") or tool, saved_chars=saved, orig_chars=total_before,
+                   kind="mcp"):
+        drop_raw(path)
         return None
     add_stats(saved, "mcp", session_id=data.get("session_id"))
     observe_trimmed(data, total_before, saved, "mcp")

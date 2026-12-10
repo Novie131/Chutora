@@ -142,6 +142,12 @@ def main():
         return  # 任何錯誤都不擋使用者的訊息
     if bucket(now) < 0 or bucket(now) <= prev:
         return
+    try:  # 效果實驗：以 session 為單位，同一個對話的提醒全在同一組
+        import ab
+        if not ab.gate("remind", data, data.get("session_id") or path, ctx=now, bucket=bucket(now)):
+            return
+    except Exception:
+        pass
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "UserPromptSubmit",
         "additionalContext": reminder(now),

@@ -313,6 +313,22 @@ def add_stats(saved_chars, kind="bash", session_id=None):
     os.replace(tmp, p)
 
 
+def ab_gate(feature, data, unit, **fields):
+    """效果實驗（ab.py）：True＝照常動作；False＝這次分到對照組，不動作只記錄。ab.py 壞掉一律照常動作。"""
+    try:
+        import ab
+        return ab.gate(feature, data, unit, **fields)
+    except Exception:
+        return True
+
+
+def drop_raw(path):
+    try:
+        os.remove(path)
+    except (OSError, TypeError):
+        pass
+
+
 def observe_trimmed(data, orig_chars, saved_chars, kind):
     """觀察紀錄：這次真的瘦身了（只寫檔、不輸出，不增加 token）。"""
     try:
@@ -375,6 +391,10 @@ def process(data):
         new["stderr"] = new["stderr"] + "\n" + tag
     saved = len(stdout) + len(stderr) - len(new["stdout"]) - len(new["stderr"])
     if saved <= 0:
+        return None
+    if not ab_gate("trim", data, data.get("tool_use_id") or cmd, saved_chars=saved,
+                   orig_chars=len(stdout) + len(stderr), kind="bash"):
+        drop_raw(path)
         return None
     add_stats(saved, session_id=data.get("session_id"))
     observe_trimmed(data, len(stdout) + len(stderr), saved, "bash")

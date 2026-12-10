@@ -1,5 +1,8 @@
 import json
 import os
+
+# 效果實驗（ab.py）預設會把一半的動作分到對照組；這裡測的是機制本身，固定關掉。分組另外在 test_ab.py 測
+os.environ["CHUTORA_AB"] = "0"
 import subprocess
 import sys
 import tempfile
@@ -189,7 +192,6 @@ class DelegateNudgeTest(unittest.TestCase):
         env = os.environ.copy()
         env.update(HOME=str(self.home), CLAUDE_PLUGIN_DATA=str(self.tmp / "data"), CHUTORA_LANG="zh")
         env.pop("CHUTORA_DELEGATE", None)
-        env["CHUTORA_DELEGATE_AB"] = "0"   # 預設測「會提醒」的行為；隨機分組另外測
         env.update(extra)
         return env
 
@@ -274,28 +276,28 @@ class DelegateNudgeTest(unittest.TestCase):
         recs = []
         for f in (self.home / ".claude" / "chutora" / "projects").glob("*/observations.jsonl"):
             recs += [json.loads(l) for l in f.read_text().splitlines() if l.strip()]
-        return [r for r in recs if r.get("signal") == "delegate_nudge"]
+        return [r for r in recs if r.get("signal") == "ab" and r.get("feature") == "delegate"]
 
     def test_ab_split_records_both_arms_and_only_nudge_arm_sees_message(self):
         got = {}
         for i in range(24):
             rows = self.write([], prompt=f"p{i}", calls=[self.call(), self.call(), self.call()])
-            got[f"ab{i}"] = self.hook(rows, session=f"ab{i}", CHUTORA_DELEGATE_AB="1")
+            got[f"ab{i}"] = self.hook(rows, session=f"ab{i}", CHUTORA_AB="1")
         recs = {r["session"]: r for r in self.observations()}
         self.assertEqual(set(recs), set(got))
         arms = {r["arm"] for r in recs.values()}
-        self.assertEqual(arms, {"nudge", "control"})
+        self.assertEqual(arms, {"on", "off"})
         for sess, msg in got.items():
             r = recs[sess]
-            self.assertEqual(bool(msg), r["arm"] == "nudge", sess)
+            self.assertEqual(bool(msg), r["arm"] == "on", sess)
             self.assertEqual((r["count"], r["ctx"], r["model"]), (3, 100000, "claude-opus-5-5"))
             self.assertTrue(r["turn"].startswith("u-p"))
 
     def test_ab_arm_is_deterministic_per_turn(self):
         rows = self.write([], prompt="same", calls=[self.call(), self.call(), self.call()])
-        self.hook(rows, session="det", CHUTORA_DELEGATE_AB="1")
+        self.hook(rows, session="det", CHUTORA_AB="1")
         (self.tmp / "data" / ".delegate-nudge-state.json").unlink()   # 清掉「已提醒」再來一次
-        self.hook(rows, session="det", CHUTORA_DELEGATE_AB="1")
+        self.hook(rows, session="det", CHUTORA_AB="1")
         arms = [r["arm"] for r in self.observations()]
         self.assertEqual(len(arms), 2)
         self.assertEqual(arms[0], arms[1])
