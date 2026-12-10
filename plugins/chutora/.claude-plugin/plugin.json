@@ -1,7 +1,7 @@
 {
   "name": "chutora",
   "description": "輕一點，飛更遠：用最少的 token 做最有效率的事。主對話日常用 Sonnet 自己做、難題切 Opus，Haiku 負責檢索與大量讀取，大改動才派 worker；搭配交接筆記、跨對話記憶與 loop guard，長對話也不會越拉越貴。",
-  "version": "0.16.0-beta.15",
+  "version": "0.16.0-beta.16",
   "author": {
     "name": "Novie131"
   }
