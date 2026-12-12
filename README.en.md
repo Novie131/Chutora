@@ -135,7 +135,7 @@ Misunderstanding the task and redoing it is the biggest token waste of all. A li
 
 | Feature | Trigger | What it does |
 |---|---|---|
-| Loop guard | auto | Reminds you to change direction when the same error keeps repeating (reminds, never blocks); when the main conversation runs on Sonnet it also suggests "write a handoff → new conversation → `/model opus`" (not switching mid-conversation, which would rewrite the whole context at Opus prices); also records per-tool usage counts |
+| Loop guard | auto | Reminds you to change direction when the same error keeps repeating (reminds, never blocks); when the main conversation runs on Sonnet it also suggests typing `/model opus` right in that conversation (nothing to re-explain; a mid-conversation switch measured about $0.14 on average), and only past 150k of context "write a handoff → new conversation → `/model opus`"; also records per-tool usage counts |
 | Delegate nudge | auto | When the main conversation runs on Opus with 60k+ context and makes its 3rd own edit or write command in one prompt (with no subagent called yet), it reminds once: hand settled implementation to the worker, finish small edits itself; reminds, never blocks; turn off with `/chutora delegate off`; part of the effect experiments |
 | Effect experiments | auto | Each token-saving mechanism (output trimming, MCP trimming, read dedup, context reminder, clarify reminder, loop guard, delegate nudge) runs normally half the time and acts as a control the other half, at random, in your own daily use; `/chutora ab report` compares cost, re-fetch rate and corrections between the two and says "cheaper / more expensive / no difference / still collecting". The danger guard, the decision engine and your explicit "ask me first" are never part of it. No experiments while the observation log is off; turn off with `/chutora ab off`, or leave out single mechanisms with `CHUTORA_AB_SKIP=trim,dedup` |
 | `toolprune` | command | Startup audit: how many tokens each plugin, MCP server, skill, CLAUDE.md and hook injection adds to every new conversation, and when each was last used; lists the unused ones that could be turned off. Suggests only, never changes settings; one step to undo |
@@ -234,7 +234,7 @@ The main conversation decides whether to delegate: "do what we just discussed" g
 
 **4. When you get stuck**
 
-- When the same error keeps repeating, loop guard nudges Claude to change direction; if the main conversation runs on Sonnet it also suggests writing a handoff, starting a new conversation and typing `/model opus`. You can also just say "try a different approach" or "stop and summarize what we've tried".
+- When the same error keeps repeating, loop guard nudges Claude to change direction; if the main conversation runs on Sonnet it also suggests typing `/model opus` (past 150k of context: write a handoff, start a new conversation, then switch). You can also just say "try a different approach" or "stop and summarize what we've tried".
 - To go back to an earlier state: Claude Code's built-in `/rewind` (or Esc twice) restores files the main conversation edited directly; files changed by subagents or Bash commands are outside its reach, so use git for those.
 - To start over with a clean conversation: say "hand off" to write `handoff.md`, then `/clear`.
 

@@ -53,10 +53,11 @@ class PostToolTest(unittest.TestCase):
 
     # --- loop guard ---
 
-    def transcript(self, model, sidechain_model=None):
-        p = self.tmp / f"t-{model}.jsonl"
+    def transcript(self, model, sidechain_model=None, ctx=0):
+        p = self.tmp / f"t-{model}-{ctx}.jsonl"
+        usage = {"input_tokens": 2, "cache_read_input_tokens": ctx} if ctx else {}
         rows = [{"type": "user", "message": {"content": "hi"}},
-                {"type": "assistant", "message": {"id": "a", "model": model, "usage": {}}}]
+                {"type": "assistant", "message": {"id": "a", "model": model, "usage": usage}}]
         if sidechain_model:
             rows.append({"type": "assistant", "isSidechain": True, "message": {"id": "b", "model": sidechain_model}})
         p.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
@@ -64,8 +65,9 @@ class PostToolTest(unittest.TestCase):
 
     def nudges(self, model, session, n=6, lang="zh", **extra):
         """同一個錯誤連續 n 次；每個案例用自己的 session，才不會被前一個案例「已提醒過」吃掉。"""
-        tp = self.transcript(model, extra.pop("sidechain_model", None))
+        tp = self.transcript(model, extra.pop("sidechain_model", None), extra.pop("ctx", 0))
         env = dict(self.env(), CHUTORA_LANG=lang)  # 固定語言：CI 的系統語言可能是英文
+        env.update({k: extra.pop(k) for k in list(extra) if k.startswith("CHUTORA_")})
         outs = []
         for i in range(n):
             e = dict(self.err(session=session, n=i), transcript_path=tp, **extra)
@@ -75,19 +77,31 @@ class PostToolTest(unittest.TestCase):
                 outs.append(json.loads(out)["hookSpecificOutput"]["additionalContext"])
         return outs
 
-    def test_sonnet_main_gets_opus_hint_with_new_conversation_steps(self):
-        outs = self.nudges("claude-sonnet-5-5", "z1")
+    def test_sonnet_main_gets_in_place_opus_hint(self):
+        outs = self.nudges("claude-sonnet-5-5", "z1", ctx=80000)
         self.assertEqual(len(outs), 2)  # 3 次、6 次各一則
+        for o in outs:
+            self.assertIn("直接在這個對話輸入 /model opus", o)
+            self.assertNotIn("handoff.md", o)
+        self.assertIn("換方向後仍卡住", outs[0])
+        self.assertIn("現在就建議", outs[1])
+        en = self.nudges("claude-sonnet-5-5", "e1", lang="en", ctx=80000)
+        self.assertEqual(len(en), 2)
+        self.assertIn("/model opus right here", en[0])
+
+    def test_long_context_sonnet_main_gets_new_conversation_steps(self):
+        outs = self.nudges("claude-sonnet-5-5", "z2", ctx=160000)
+        self.assertEqual(len(outs), 2)
         for o in outs:
             self.assertIn("/model opus", o)
             self.assertIn("handoff.md", o)
             self.assertIn("開新對話", o)
-        self.assertIn("換方向後仍卡住", outs[0])
-        self.assertIn("現在就建議", outs[1])
-        en = self.nudges("claude-sonnet-5-5", "e1", lang="en")
-        self.assertEqual(len(en), 2)
-        self.assertIn("/model opus", en[0])
+            self.assertIn("約 16 萬", o)
+        en = self.nudges("claude-sonnet-5-5", "e2", lang="en", ctx=160000)
         self.assertIn("new conversation", en[0])
+        # 門檻可調
+        low = self.nudges("claude-sonnet-5-5", "z3", ctx=80000, CHUTORA_SWITCH_NEWCHAT_CTX="50000")
+        self.assertIn("開新對話", low[0])
 
     def test_no_opus_hint_for_opus_main_subagent_or_unknown(self):
         cases = [

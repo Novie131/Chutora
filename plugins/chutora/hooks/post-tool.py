@@ -3,8 +3,10 @@
 
 1) failure-loop intervention（loop guard）：同一個錯誤在這個 session 重複出現到門檻，
    就在 context 注入一句導正，提醒換個方向——只提醒，永遠不中斷、不幫使用者停。
-   主對話（不是子 agent）用的是 Sonnet 時，再附一句：卡住就照「寫交接 → 開新對話 → /model opus」換 Opus。
-   不叫它在原對話中途切模型：快取綁模型，整段 context 會用 Opus 價重寫（10 萬 token 約 $1，開新對話約 $0.36）。
+   主對話（不是子 agent）用的是 Sonnet 時，再附一句：卡住就請使用者在這個對話直接 /model opus。
+   中途換模型會用 Opus 價重寫整段快取，但實測平均只要 $0.14、最多 $0.55（2026-12-11，16 次），
+   開新對話則要重新交代背景、可能漏掉試過的做法。context ≥ CHUTORA_SWITCH_NEWCHAT_CTX（預設 15 萬）
+   才改建議「寫交接 → 開新對話 → /model opus」：那時重寫快取變貴，長 context 本來也該換新對話。
 2) 工具用量記錄：記下每個工具被用過（給 toolprune 判斷哪些工具長期沒用到）。
 3) 交接提醒（delegate nudge）：主對話是 Opus、context ≥ 6 萬、同一則提示裡已經第 3 次親手改檔或跑會寫入的指令，
    而且這一輪還沒叫過子 agent 時，提醒一次：方向已定的實作交給 chutora:worker。每則提示最多一次，只提醒不擋。
@@ -138,6 +140,11 @@ def record_usage(tool_name, session_id):
 
 def main_model(transcript_path):
     """主對話最後一次呼叫的模型名稱（小寫）；讀不到回傳空字串。只讀檔尾 256KB。"""
+    return main_model_ctx(transcript_path)[0]
+
+
+def main_model_ctx(transcript_path):
+    """(主對話最後一次呼叫的模型名稱小寫, 那次的 context token 數)；讀不到回傳 ("", 0)。只讀檔尾 256KB。"""
     try:
         with open(transcript_path, "rb") as f:
             f.seek(0, 2)
@@ -145,7 +152,7 @@ def main_model(transcript_path):
             f.seek(max(0, size - (256 << 10)))
             lines = f.read().split(b"\n")
     except (OSError, TypeError):
-        return ""
+        return "", 0
     for ln in reversed(lines):
         if b'"assistant"' not in ln:
             continue
@@ -156,25 +163,37 @@ def main_model(transcript_path):
         if isinstance(d, dict) and d.get("type") == "assistant" and not d.get("isSidechain"):
             m = (d.get("message") or {}).get("model")
             if isinstance(m, str) and m and not m.startswith("<"):
-                return m.lower()
-    return ""
+                u = (d.get("message") or {}).get("usage") or {}
+                ctx = sum(int(u.get(k) or 0) for k in
+                          ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+                return m.lower(), ctx
+    return "", 0
 
 
-def opus_hint(level, en):
-    """主對話是 Sonnet 時附在 loop guard 提醒後面的一句。level 2（提醒過仍打轉）語氣較強。"""
+def opus_hint(level, en, ctx=0):
+    """主對話是 Sonnet 時附在 loop guard 提醒後面的一句。level 2（提醒過仍打轉）語氣較強。
+    ctx 未達 CHUTORA_SWITCH_NEWCHAT_CTX：在這個對話直接 /model opus（不用重講背景）；達到才建議開新對話。"""
+    newchat = ctx >= _int_env("CHUTORA_SWITCH_NEWCHAT_CTX", 150000)
     if en:
         lead = ("Since the main conversation runs on Sonnet, now suggest switching to Opus: "
                 if level == 2 else
                 "The main conversation runs on Sonnet; if it is still stuck after changing direction, suggest Opus: ")
-        return (" " + lead + "first update handoff.md with where it is stuck and what has been tried, then ask the user "
-                "to start a new conversation (or /clear) and type /model opus at its start. Do not suggest /model "
-                "in this conversation: the cache is per model, so the whole context would be rewritten at Opus prices.")
+        if newchat:
+            return (" " + lead + f"the context is already long (about {ctx // 1000}k tokens), so first update "
+                    "handoff.md with where it is stuck and what has been tried, then ask the user to start a new "
+                    "conversation (or /clear) and type /model opus at its start.")
+        return (" " + lead + "ask the user to type /model opus right here in this conversation, so nothing has to be "
+                "re-explained. Switching rewrites the cache once at Opus prices (measured: about $0.14 on average, "
+                "$0.55 at most); no need to start a new conversation.")
     lead = "主對話是 Sonnet，現在就建議使用者換 Opus：" if level == 2 else "主對話是 Sonnet；換方向後仍卡住，就建議使用者換 Opus："
-    return (lead + "先更新 handoff.md（卡在哪、已試過哪些做法），再請使用者開新對話（或 /clear），"
-            "在新對話一開始輸入 /model opus。不要建議在這個對話中途 /model：快取綁模型，整段 context 會用 Opus 價格重寫。")
+    if newchat:
+        return (lead + f"context 已經很長（約 {ctx // 10000} 萬 token），先更新 handoff.md（卡在哪、已試過哪些做法），"
+                "再請使用者開新對話（或 /clear），在新對話一開始輸入 /model opus。")
+    return (lead + "請使用者直接在這個對話輸入 /model opus，不用開新對話、也不用重講背景。"
+            "中途換模型會用 Opus 價格重寫一次快取，實測平均約 $0.14、最多約 $0.55。")
 
 
-def check_loop(tool_name, resp, text, session_id, sonnet_main=False, data=None):
+def check_loop(tool_name, resp, text, session_id, sonnet_main=False, data=None, ctx=0):
     if not looks_like_error(resp, text):
         return None
     sig = signature(tool_name, text)
@@ -232,7 +251,7 @@ def check_loop(tool_name, resp, text, session_id, sonnet_main=False, data=None):
         except Exception:
             pass
     if msg and sonnet_main:
-        msg += opus_hint(nudged[sig], en)
+        msg += opus_hint(nudged[sig], en, ctx)
     save(LOOP_PATH, st)
     return msg
 
@@ -400,10 +419,11 @@ def main():
 
     try:
         # 子 agent 的工具呼叫帶 agent_id：子 agent 卡住走 worker → worker-hard 升級鏈，不建議使用者換主對話模型
-        sonnet_main = False
+        sonnet_main, ctx = False, 0
         if looks_like_error(resp, text) and not data.get("agent_id"):
-            sonnet_main = "sonnet" in main_model(data.get("transcript_path"))
-        msg = check_loop(tool_name, resp, text, session_id, sonnet_main, data)
+            model, ctx = main_model_ctx(data.get("transcript_path"))
+            sonnet_main = "sonnet" in model
+        msg = check_loop(tool_name, resp, text, session_id, sonnet_main, data, ctx)
     except Exception:
         msg = None
 
