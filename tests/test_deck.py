@@ -169,6 +169,18 @@ class StatuslineDeckTest(Base):
                            capture_output=True, text=True, env=e, timeout=30)
         self.assertEqual(ANSI.sub("", r.stdout).rstrip("\n"), "Opus │ ctx 50k │ 提醒 100k")
 
+    def test_opus_hint_when_small_ctx(self):
+        self.assertEqual(self.sl(self.payload(10000)), "Opus·日常可切 Sonnet │ ctx 10k")
+        self.assertEqual(self.sl(self.payload(10000), CHUTORA_LANG="en"), "Opus·Sonnet is cheaper │ ctx 10k")
+        self.assertEqual(self.sl(self.payload(30000)), "Opus │ ctx 30k")  # 門檻以上不提示
+        self.assertEqual(self.sl(self.payload(10000), CHUTORA_OPUS_HINT="0"), "Opus │ ctx 10k")
+        sonnet = self.payload(10000, model={"display_name": "Sonnet"})
+        self.assertEqual(self.sl(sonnet), "Sonnet │ ctx 10k")
+
+    def test_opus_hint_kept_on_narrow_width(self):
+        out = self.sl(self.payload(10000), CHUTORA_STATUS_WIDTH="30")
+        self.assertIn("Opus", out)
+
     def test_running_subagent(self):
         self.hook({"hook_event_name": "SubagentStart", "session_id": "s1", "agent_id": "a1", "agent_type": "worker"})
         self.hook({"hook_event_name": "PreToolUse", "session_id": "s1", "agent_id": "a1", "agent_type": "worker",
