@@ -396,6 +396,28 @@ bash install.sh --with-reply-detail  # 另外載入回覆格式 mod(同上)
 - `--with-agent-board`、`--with-reply-detail` 的限制同 `--with-statusline`，兩者可以同時使用。它們只動 `env.CLAUDE_CODE_PLUGIN_DIRS`：已有的路徑保留，寫入前先備份；`--uninstall` 只移除自己加的路徑。
 - install.sh 不會改你 `settings.json` 裡的 hooks，結尾會印出一段片段，由你自己併進 `"hooks"`。之後執行 `/route-setup` 取得完整功能。
 
+### 不裝外掛：給其他 AI 工具用的指令
+
+`tools/` 裡的指令只需要 python3（3.8 以上），Codex、Gemini CLI 這類能執行 shell 的工具都能用。先把整個 repo clone 下來，因為 `slim.py` 會用到 `plugins/chutora/hooks/core/`。
+
+| 指令 | 做什麼 |
+|---|---|
+| `python3 tools/slim.py 指令` | 執行指令，把安裝、建置、測試這類長輸出瘦身後才印出來。規則同「噪音輸出瘦身」，結束碼跟原指令一樣；失敗的指令、讀檔類指令、JSON 都原樣印出 |
+| `python3 tools/verify.py --old 舊值 --goal "需求原文"` | 改完一個值或名稱後，列出還沒改到的地方 |
+
+想讓 AI 工具自動用 `slim.py`，把這段貼進它的說明檔（Codex 是 `AGENTS.md`、Gemini CLI 是 `GEMINI.md`），路徑換成你 clone 的位置：
+
+```
+- 安裝、建置、測試這類輸出很長的指令，用 `python3 /路徑/chutora/tools/slim.py 指令` 執行，結束碼跟原指令一樣。最後一行出現 `[slim：…]` 時，需要被略過的內容就用 grep 查它寫的檔案。讀檔、搜尋、開發伺服器照常直接執行。
+```
+
+- 有 `&&`、`|` 或引號的指令，整串用單引號包成一個參數：`python3 tools/slim.py 'cd web && npm install'`。
+- 有瘦身時，完整原文留在系統暫存目錄（保留最近 50 份），路徑寫在最後一行。存不了原文時就不瘦身。
+- 輸出等指令跑完才印，stderr 會併進 stdout，所以不要用來包開發伺服器這類不會結束的指令。
+- **不要把 `slim.py` 加進自動允許清單**：那等於允許它執行任何指令。
+- 裝了 Chutora 外掛的 Claude Code 不需要它，hook 已經做同樣的事。
+- 在 Codex、Gemini CLI 裡實際省多少 token 還沒量過。
+
 更多說明見 [docs/部署安裝.md](部署安裝.md)與 [plugins/chutora/INSTALL.md](../plugins/chutora/INSTALL.md)（英文版：[INSTALL.en.md](../plugins/chutora/INSTALL.en.md)）。
 
 ---
@@ -411,10 +433,11 @@ chutora/
 │   ├── .claude-plugin/plugin.json
 │   ├── agents/                       ← worker / worker-hard / bulk / librarian / harvester / security-review / security-test
 │   ├── skills/                       ← handoff / research / usage-stats / route-setup / evidence-analysis / security-review / security-test / toolprune / harness-tune / chutora
-│   ├── hooks/                        ← SessionStart 帶入、context 長度提醒、loop guard、modes/（三種模式）、weekly.py（每週回顧）、trim.py（噪音輸出瘦身）、dedup.py（讀檔去重）、mcptrim.py（MCP 輸出瘦身）、ask.py（反問提醒）、guard.py（危險守門）、observe.py（觀察紀錄）、decide.py（決策引擎）、changes.py（變更紀錄）、memmeta.py（記憶身分資料）、projectid.py、redact.py、journal.py（觀察紀錄寫入）、entry.py（入口指令名稱）、core/（不認得 Claude Code 的純功能：路徑、語言、shell 指令解析）
+│   ├── hooks/                        ← SessionStart 帶入、context 長度提醒、loop guard、modes/（三種模式）、weekly.py（每週回顧）、trim.py（噪音輸出瘦身）、dedup.py（讀檔去重）、mcptrim.py（MCP 輸出瘦身）、ask.py（反問提醒）、guard.py（危險守門）、observe.py（觀察紀錄）、decide.py（決策引擎）、changes.py（變更紀錄）、memmeta.py（記憶身分資料）、projectid.py、redact.py、journal.py（觀察紀錄寫入）、entry.py（入口指令名稱）、core/（不認得 Claude Code 的純功能：路徑、語言、shell 指令解析、輸出瘦身規則）
 │   （範本在 skills/route-setup/templates/：MEMORY.md、知識庫說明、Explore、Haiku 層範本）
 ├── plugins/agent-board/              ← 子 agent 看板 mod（選裝）
 ├── plugins/reply-detail/             ← 回覆格式 mod（選裝）
+├── tools/                            ← 不靠外掛、任何 AI 工具都能用的指令：slim.py、verify.py
 ├── bench/                            ← token benchmark：run.py、tasks.json、fixtures/
 ├── docs/
 │   ├── spec.md                       ← 架構設計與實作附錄

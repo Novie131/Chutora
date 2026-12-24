@@ -394,6 +394,28 @@ Notes:
 - `--with-agent-board` and `--with-reply-detail` have the same restrictions as `--with-statusline` and can be used together. They touch only `env.CLAUDE_CODE_PLUGIN_DIRS`: existing paths are kept and the file is backed up before writing; `--uninstall` removes only the paths they added.
 - install.sh does not edit your `settings.json` hooks. It prints a snippet at the end that you merge into `"hooks"` yourself. After that, run `/route-setup` for the full feature set.
 
+### Without the plugin: commands for other AI tools
+
+The commands in `tools/` only need python3 (3.8 or later), so any tool that can run a shell, such as Codex or Gemini CLI, can use them. Clone the whole repo first, because `slim.py` relies on `plugins/chutora/hooks/core/`.
+
+| Command | What it does |
+|---|---|
+| `python3 tools/slim.py COMMAND` | Runs the command and trims long install, build and test output before printing it. Same rules as "Noisy-output trimming", same exit code as the original command; failed commands, file-reading commands and JSON are printed as they are |
+| `python3 tools/verify.py --old OLD --goal "the request"` | After changing a value or name, lists the places that still have the old one |
+
+To have an AI tool use `slim.py` on its own, paste this into its instruction file (`AGENTS.md` for Codex, `GEMINI.md` for Gemini CLI) and change the path to your clone:
+
+```
+- Run commands with long output (installs, builds, tests) as `python3 /path/to/chutora/tools/slim.py COMMAND`; the exit code is unchanged. If the last line is `[slim: …]`, grep the file it names for anything omitted. Read files, search and start dev servers directly, as usual.
+```
+
+- For commands with `&&`, `|` or quotes, wrap the whole thing in single quotes as one argument: `python3 tools/slim.py 'cd web && npm install'`.
+- When output is trimmed, the full original stays in the system temp directory (the 50 most recent are kept) and the last line names the path. If the original can't be saved, nothing is trimmed.
+- Output is printed only after the command finishes, with stderr merged into stdout, so don't wrap dev servers or other commands that never end.
+- **Don't add `slim.py` to an auto-allow list**: that would allow it to run any command.
+- Claude Code with the Chutora plugin doesn't need it; the hook already does the same thing.
+- How many tokens it saves inside Codex or Gemini CLI has not been measured yet.
+
 For more detail, see the [deployment notes](%E9%83%A8%E7%BD%B2%E5%AE%89%E8%A3%9D.md) (Traditional Chinese only) and [plugins/chutora/INSTALL.en.md](../plugins/chutora/INSTALL.en.md).
 
 ---
@@ -409,10 +431,11 @@ chutora/
 │   ├── .claude-plugin/plugin.json
 │   ├── agents/                       ← worker / worker-hard / bulk / librarian / harvester / security-review / security-test
 │   ├── skills/                       ← handoff / research / usage-stats / route-setup / evidence-analysis / security-review / security-test / toolprune / harness-tune / chutora
-│   ├── hooks/                        ← SessionStart injection, context-length reminder, loop guard, modes/ (three modes), weekly.py (weekly recap), trim.py (noisy-output trimming), dedup.py (read dedup), mcptrim.py (MCP output trimming), ask.py (clarify reminder), guard.py (danger guard), observe.py (observation log), decide.py (decision engine), changes.py (change log), memmeta.py (memory identity), projectid.py, redact.py, journal.py (observation log writer), entry.py (entry command name), core/ (plain functions that know nothing about Claude Code: paths, language, shell command parsing)
+│   ├── hooks/                        ← SessionStart injection, context-length reminder, loop guard, modes/ (three modes), weekly.py (weekly recap), trim.py (noisy-output trimming), dedup.py (read dedup), mcptrim.py (MCP output trimming), ask.py (clarify reminder), guard.py (danger guard), observe.py (observation log), decide.py (decision engine), changes.py (change log), memmeta.py (memory identity), projectid.py, redact.py, journal.py (observation log writer), entry.py (entry command name), core/ (plain functions that know nothing about Claude Code: paths, language, shell command parsing, output-trimming rules)
 │   (templates are in skills/route-setup/templates/: MEMORY.md, knowledge-base guide, Explore, Haiku-layer example)
 ├── plugins/agent-board/              ← subagent board mod (optional)
 ├── plugins/reply-detail/             ← reply format mod (optional)
+├── tools/                            ← commands any AI tool can run without the plugin: slim.py, verify.py
 ├── bench/                            ← token benchmark: run.py, tasks.json, fixtures/
 ├── docs/
 │   ├── spec.md                       ← architecture design and implementation appendix (Traditional Chinese)

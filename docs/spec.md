@@ -128,7 +128,7 @@ chutora/
 │   ├── session-start.sh    ← 純 sh + awk
 │   ├── guide.md            ← session-start.sh 輸出的分工慣例
 │   ├── run-python.sh       ← 找不到可用 python3 就安靜跳過
-│   ├── core/               ← 不認得 Claude Code 的純功能（路徑、語言、shell 指令解析），只用標準庫，不能匯入 hook
+│   ├── core/               ← 不認得 Claude Code 的純功能（路徑、語言、shell 指令解析、輸出瘦身規則），只用標準庫，不能匯入 hook
 │   ├── entry.py            ← 訊息裡的入口指令名稱（依安裝方式）
 │   ├── journal.py          ← 觀察紀錄的開關、隱私與寫入，各 hook 共用
 │   ├── compact.py          ← 壓縮點（autoCompactWindow − buffer）與提醒門檻，statusline 與 context-check 共用
@@ -373,6 +373,8 @@ Chutora 要在 **Cowork（Claude Desktop）、Claude Code CLI、VS Code 擴充�
 - **通用層**（換平台照樣能用）：交接筆記與記憶放在連接資料夾、規劃／執行／大量讀取的分工、反問與回覆語言規則。本質是說明文字加資料夾裡的檔案；Codex 用 `AGENTS.md` 讀同樣的內容。
 - **平台層**（每個平台各接一次）：hook（瘦身、去重、守門、決策引擎、狀態列）。
 
+另外 `tools/` 放不靠外掛的指令，任何能執行 shell 的工具都能用：`slim.py`（包住指令，把輸出瘦身）與 `verify.py`（列出漏改的舊值）。`slim.py` 與 hook 的 `trim.py` 共用 `hooks/core/slim.py` 的規則，所以要整個 repo clone 下來才能跑；外掛打包不含 `tools/`。`guard.py` 認得 `tools/slim.py`，包在裡面的指令照樣檢查。
+
 | 平台 | 狀態（2026-11-09） | 備註 |
 |---|---|---|
 | Claude Code CLI | 可用 | hook 實測正常 |
@@ -412,7 +414,7 @@ Chutora 要在 **Cowork（Claude Desktop）、Claude Code CLI、VS Code 擴充�
 | 分工說明、交接、記憶（通用層） | `AGENTS.md`；SessionStart／UserPromptSubmit hook 的 `additionalContext` | 可直接轉（官方：兩個事件都有 additionalContext） |
 | 危險守門 | PreToolUse hook | **只能 deny**：`permissionDecision: allow／ask` 與 `decision: approve` 都被當成不支援而放行（fail open，官方測試 `unsupported_permission_decision_fails_open`）。「先問」改成：deny 並在原因寫明請使用者自行執行，或交給 Codex 自己的 approval policy |
 | 核准時代答（決策引擎） | PermissionRequest hook，`behavior: allow／deny` | 可轉（官方）：只在 Codex 本來就要問使用者時觸發 |
-| 噪音瘦身、讀檔去重 | PostToolUse hook | **不能改寫輸出**：只有 block 與 additionalContext，`updatedMCPToolOutput` 明確不支援（官方）。替代做法待實測：PreToolUse 的 `updatedInput`（官方支援）把指令改寫成 `set -o pipefail; <原指令> 2>&1 \| chutora-trim`，風險是改變結束碼與互動行為；Codex 自己也會把過大的輸出存成檔（`output_spill`） |
+| 噪音瘦身、讀檔去重 | PostToolUse hook | **不能改寫輸出**：只有 block 與 additionalContext，`updatedMCPToolOutput` 明確不支援（官方）。替代做法待實測：PreToolUse 的 `updatedInput`（官方支援）把指令改寫成 `set -o pipefail; <原指令> 2>&1 \| chutora-trim`，風險是改變結束碼與互動行為；Codex 自己也會把過大的輸出存成檔（`output_spill`）。不靠 hook 的做法已可用：在 `AGENTS.md` 請它用 `tools/slim.py` 執行長輸出的指令（結束碼不變；尚未在 Codex 實測） |
 | 壓縮前後 | PreCompact／PostCompact hook | 可轉（官方） |
 | 子 agent 分工 | `~/.codex/agents/*.toml`（name、description、developer_instructions、model…） | 要改寫成 TOML（二手） |
 | skills | plugin 內的 `skills/` | 可轉（二手） |

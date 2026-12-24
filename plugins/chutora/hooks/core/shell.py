@@ -7,6 +7,7 @@ import re
 
 WRAPPERS = {"sudo", "doas", "env", "time", "nohup", "nice", "ionice", "command", "builtin", "exec", "timeout",
             "stdbuf", "caffeinate", "xargs", "chronic", "unbuffer"}
+SLIM = "tools/slim.py"  # Chutora 自己的包裝指令：後面才是真正要跑的
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 READERS = {"cat", "less", "more", "head", "tail", "grep", "egrep", "rg", "ag", "wc", "ls", "stat", "file", "diff",
            "cmp", "jq", "bat", "nl", "md5", "md5sum", "shasum", "sha256sum", "test", "[", "realpath", "readlink"}
@@ -216,6 +217,15 @@ def unwrap(argv):
         if not a:
             return a
         p = base(a[0])
+        if re.match(r"^python[\d.]*$", p) and len(a) > 1 and a[1].endswith(SLIM):
+            a = a[1:]
+        if a[0].endswith(SLIM):
+            a = a[1:]
+            while a and a[0].startswith("-"):
+                a = a[2:] if a[0] == "--mode" else a[1:]
+            if len(a) == 1:  # 只給一個字串時，它會交給 shell 執行
+                return ["sh", "-c", a[0]]
+            continue
         if p not in WRAPPERS:
             return a
         a = a[1:]
