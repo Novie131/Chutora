@@ -27,6 +27,19 @@ SUMMARY = re.compile(
     r"requirement already satisfied|finished|done in|compiled|built in|build (?:succeeded|failed)|"
     r"coverage|ran \d+ tests?|ok\b|\d+ (?:passing|pending|failing))"
 )
+# 逐項列出的「這一項通過」：有幾百項就有幾百行，不算摘要。只認各工具固定的寫法，
+# 「All checks: PASSED」「test result: ok.」這種總結不會中
+ITEM_PASS = re.compile(
+    r"\.\.\. ?ok(?: [(<][^()<>]*[)>])?$|"                 # unittest、cargo、deno
+    r"(?:::| > )\S.*\sPASSED$|"                          # pytest、gradle
+    r"^\s*ok \d+\b(?!.*#\s*(?i:skip|todo))|"             # TAP
+    r"^\[ +OK \] |"                                      # googletest
+    r"^\s*\d+/\d+ Test +#\d+: .*\sPassed +[\d.]+ sec$|"  # ctest
+    r"^Test Case .* passed \([\d.]+ seconds\)\.?$|"      # XCTest
+    r"^\s+Passed \S.* \[[^\]]+\]$"                      # dotnet
+)
+# Maven 每個測試類別一行，全過也寫著 Failures: 0, Errors: 0，會被 IMPORTANT 當成錯誤
+CLASS_PASS = re.compile(r"Tests run: \d+, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: ")
 PROGRESS = re.compile(r"(?i)(\d{1,3}(?:\.\d+)?\s?%|[█▓▒░■□#=>-]{6,}|\b\d+(?:\.\d+)?\s?[kKmMgG]i?B(?:/s)?\b|eta\s*\d|downloading|fetching|resolving|extracting|⠋|⠙|⠹|⠸|⠼|⠴|⠦|⠧|⠇|⠏)")
 
 # 只算「警告」、不含錯誤字眼的行：同一類（開頭三個詞相同）太多時才摺疊，錯誤行一律保留
@@ -140,11 +153,11 @@ def trim_lines(lines, head, tail, ctx):
     folded = similar_warnings(lines)
     keep = (set(range(min(head, n))) | set(range(tail_from, n))) - folded
     for i, line in enumerate(lines):
-        if i in folded:
+        if i in folded or CLASS_PASS.search(line):
             continue
         if IMPORTANT.search(line):
             keep.update(j for j in range(max(0, i - ctx), min(n, i + ctx + 1)) if j not in folded)
-        elif SUMMARY.search(line) and not PROGRESS.search(line):
+        elif SUMMARY.search(line) and not PROGRESS.search(line) and not ITEM_PASS.search(line):
             keep.add(i)
     out, skipped, stats = [], 0, {"progress": 0, "repeat": 0, "other": 0, "warn": 0}
     prev_norm, run = None, 0
@@ -199,9 +212,14 @@ def shrink(text, kind, md):
     return new, stats
 
 
+# 「[INFO] Scanning」「[1/5] Resolving」「[ 50%] Building」：括號後同一行還有字，是日誌標籤，不是 JSON
+LOG_TAG = re.compile(r"\[[^\[\]{}\"'\n]*\][ \t]*[^\s,\]}]")
+
+
 def structured(text):
     """看起來是 JSON 等結構化輸出：砍行會壞掉，不要動。"""
-    return text.lstrip()[:1] in ("{", "[")
+    start = ANSI.sub("", text[:4000]).lstrip()
+    return start[:1] in ("{", "[") and not LOG_TAG.match(start)
 
 
 def new_totals():
