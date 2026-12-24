@@ -128,7 +128,10 @@ chutora/
 │   ├── session-start.sh    ← 純 sh + awk
 │   ├── guide.md            ← session-start.sh 輸出的分工慣例
 │   ├── run-python.sh       ← 找不到可用 python3 就安靜跳過
-│   ├── compact.py          ← 壓縮點（autoCompactWindow − buffer），statusline 與 context-check 共用
+│   ├── core/               ← 不認得 Claude Code 的純功能（路徑、語言、shell 指令解析），只用標準庫，不能匯入 hook
+│   ├── entry.py            ← 訊息裡的入口指令名稱（依安裝方式）
+│   ├── journal.py          ← 觀察紀錄的開關、隱私與寫入，各 hook 共用
+│   ├── compact.py          ← 壓縮點（autoCompactWindow − buffer）與提醒門檻，statusline 與 context-check 共用
 │   ├── statusline.py       ← 狀態列指令，需使用者在 settings 的 statusLine 指定
 │   └── context-check.py
 ```
@@ -358,7 +361,7 @@ worker、worker-hard、bulk 的回報前兩行固定:
 - **記憶退回 auto memory。** 沒有 `claude-memory/` 時：librarian 在 `claude-memory/` 之後搜 auto memory 目錄（`~/.claude/projects/<專案路徑把 / 換成 ->/memory/`）；harvester 寫入退回該目錄（筆記放 `kb/`，索引行寫進它的 `MEMORY.md`，保持精簡）；research 存到其 `web/`，`MEMORY.md` 只加一行指向 `web/INDEX.md`（取代原本的「不存檔」）。session-start.sh 沒有 `claude-memory/` 時**不**帶入 auto memory 的 `MEMORY.md`，因為 Claude Code 本來就會自己帶。
 - **`route-setup` skill**（`disable-model-invocation: true`，只能由使用者呼叫）。逐項說明「做什麼 → 影響 → 怎麼還原」，一次問一項、可略過：記憶、Haiku Explore、`autoCompactWindow` 153000、狀態列、模型（只回報不強改）。結束寫完成標記（全部略過也寫）。
 - **`apply_settings.py`**（標準函式庫）是唯一寫 `settings.json` 的路徑：只碰 `statusLine` 與 `autoCompactWindow`；已有值不覆蓋（結束碼 3）；JSON 壞掉或最外層不是物件不寫（結束碼 2）；寫前備份 `settings.json.bak-<時間>`；暫存檔＋`os.replace` 整份寫回；檔案不存在就建立。`install.sh --with-statusline` 也呼叫它。工具呼叫被權限擋下時，skill 不重試不繞路，把完整指令交給使用者以 `! <指令>` 自己執行。
-- **狀態列檔案放固定位置。** user settings 不會展開 `${CLAUDE_PLUGIN_ROOT}`，而快取目錄含版本號、升級即失效，所以 plugin 安裝時把 `statusline.py`、`compact.py` 複製到 `~/.claude/chutora/statusline/`；session-start.sh 之後在該目錄存在時自動同步（內容不同才複製，目的地是符號連結不動）。
+- **狀態列檔案放固定位置。** user settings 不會展開 `${CLAUDE_PLUGIN_ROOT}`，而快取目錄含版本號、升級即失效，所以 plugin 安裝時把 `statusline.py`、`compact.py`、`deck.py`、`usage.py` 與 `core/` 複製到 `~/.claude/chutora/statusline/`；session-start.sh 之後在該目錄存在時自動同步（內容不同才複製，目的地是符號連結不動；`statusline.py` 本身是符號連結時也不放 `core/`）。
 - **session-start.sh 的提示。** 標記檔 `${CLAUDE_PLUGIN_DATA:-$HOME/.claude/hooks}/.route-setup-done` 不存在且 `.route-setup-shown` 計數 < 3 時，輸出 JSON：`systemMessage` 一句話提示 route-setup，原本的全部文字放 `hookSpecificOutput.additionalContext`，並計數加 1；其他情況照舊輸出純文字。只用 sh 與 awk，JSON 跳脫 `\`、`"`、換行、tab 與其他控制字元，任何錯誤安靜結束。`hooks.json` 不新增 hook。
 - **不採用 plugin settings 的 `agent` 鍵。** 它會把使用者所有對話的主 agent 換成 plugin 指定的那個，副作用遠大於「少打一個指令」的好處。
 - **不自動寫 `settings.json`。** plugin 無法安全地代使用者改全域設定；一律經使用者同意，且 33k buffer 只是作者機器的實測值，需使用者用 `/context` 確認。

@@ -26,10 +26,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
-try:
-    from compact import hub
-except Exception:  # pragma: no cover
-    hub = lambda sub="": ("/chutora " + sub).rstrip()  # noqa: E731
+from entry import hub  # noqa: E402
 
 VERSION = 1
 DAYS = 7
@@ -333,7 +330,8 @@ def render(d, lng="zh", scope_all=False):
 
 
 def project_dirs(scope_all=False, cwd=None):
-    from projectid import conf_dir, project_data_dir
+    from core.paths import conf_dir
+    from projectid import project_data_dir
     if scope_all:
         return sorted(p for p in glob.glob(os.path.join(conf_dir(), "projects", "*")) if os.path.isdir(p))
     return [project_data_dir(cwd, create=False)]

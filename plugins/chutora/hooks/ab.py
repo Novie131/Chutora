@@ -21,6 +21,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from core.paths import conf_dir  # noqa: E402
 
 UNITS = {
     "trim": "call", "mcp-trim": "call", "dedup": "call",
@@ -31,7 +32,7 @@ UNITS = {
 
 def _conf(name):
     try:
-        with open(os.path.join(os.path.expanduser("~"), ".claude", "chutora", name)) as f:
+        with open(os.path.join(conf_dir(), name)) as f:
             return f.read().strip().lower()
     except OSError:
         return ""
@@ -44,8 +45,8 @@ def enabled():
     if not v and _conf("ab") == "off":
         return False
     try:
-        import observe
-        return observe.enabled()
+        import journal
+        return journal.enabled()
     except Exception:
         return False
 
@@ -69,8 +70,8 @@ def gate(feature, data, unit, **fields):
             return True
         sid = data.get("session_id") or data.get("sessionId") or ""
         a = arm(feature, sid, unit)
-        import observe
-        observe.note(data, "ab", feature=feature, arm=a, unit=str(unit)[:200], unit_kind=UNITS[feature],
+        import journal
+        journal.note(data, "ab", feature=feature, arm=a, unit=str(unit)[:200], unit_kind=UNITS[feature],
                      tool_use_id=data.get("tool_use_id"), **fields)
         return a == "on"
     except Exception:

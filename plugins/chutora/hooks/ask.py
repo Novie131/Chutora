@@ -15,12 +15,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from core.lang import lang  # noqa: E402
 from trim import cfg_file, mode  # noqa: E402
-
-try:
-    from compact import lang
-except Exception:  # pragma: no cover
-    lang = lambda: "en"  # noqa: E731
 
 MAX_Q = {"economy": 3, "balanced": 4, "quality": 5}
 

@@ -26,11 +26,8 @@ import sys
 from datetime import date
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-try:
-    from compact import lang, hub
-except Exception:
-    lang = lambda: "en"  # noqa: E731
-    hub = lambda sub="": ("/chutora " + sub).rstrip()  # noqa: E731
+from core.lang import lang  # noqa: E402
+from entry import hub  # noqa: E402
 
 THRESHOLD = int(os.environ.get("LOOP_GUARD_REPEAT") or 3)   # 同一錯誤重複幾次才提醒
 SESS_CAP = 200          # 用量記錄最多留幾個 session id
@@ -295,7 +292,7 @@ def is_write_call(name, inp):
     if not isinstance(cmd, str) or not cmd.strip():
         return False
     try:
-        from guard import is_read_only_command
+        from core.shell import is_read_only_command
         return not is_read_only_command(cmd)
     except Exception:
         return True

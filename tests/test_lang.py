@@ -33,7 +33,7 @@ class LangBase(unittest.TestCase):
         return env
 
     def lang(self, **kw):
-        code = f"import sys; sys.path.insert(0, {str(HOOKS)!r}); from compact import lang; print(lang())"
+        code = f"import sys; sys.path.insert(0, {str(HOOKS)!r}); from core.lang import lang; print(lang())"
         return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                               env=self.env(**kw), timeout=30).stdout.strip()
 
@@ -61,7 +61,7 @@ class LangPickTest(LangBase):
 
 class DetectLangTest(LangBase):
     def note(self, text, **kw):
-        code = (f"import sys; sys.path.insert(0, {str(HOOKS)!r}); from compact import note_prompt_lang, lang; "
+        code = (f"import sys; sys.path.insert(0, {str(HOOKS)!r}); from core.lang import note_prompt_lang, lang; "
                 f"note_prompt_lang({text!r}); print(lang())")
         return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                               env=self.env(**kw), timeout=30).stdout.strip()

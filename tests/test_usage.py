@@ -264,7 +264,9 @@ class OverheadTest(Base):
         (od / "s1").write_text("0 0\n")
         copy = self.tmp / "sl"
         copy.mkdir()
-        (copy / "usage.py").write_text((HOOKS / "usage.py").read_text())
+        for f in ("usage.py", "core/__init__.py", "core/paths.py"):  # session-start.sh 同步時會一起放
+            (copy / f).parent.mkdir(exist_ok=True)
+            (copy / f).write_text((HOOKS / f).read_text())
         env = self.env()
         env.pop("CLAUDE_PLUGIN_ROOT")
         r = subprocess.run([sys.executable, "-c", "import usage; print(usage.overhead_tokens('s1'))"],

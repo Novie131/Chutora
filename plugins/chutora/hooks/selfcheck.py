@@ -13,15 +13,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 OK, WARN, BAD = "✅", "⚠️", "❌"
-
-try:
-    from compact import lang as _lang
-except Exception:  # pragma: no cover
-    _lang = lambda: "en"  # noqa: E731
-
-
-def conf_dir():
-    return os.path.join(os.path.expanduser("~"), ".claude", "chutora")
+from core.lang import lang as _lang  # noqa: E402
+from core.paths import conf_dir  # noqa: E402
 
 
 def plugin_version():

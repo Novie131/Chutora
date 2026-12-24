@@ -23,17 +23,15 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from trim import add_stats, cfg_file, conf_dir, mode, observe_trimmed, save_raw_text, shrink  # noqa: E402
+from trim import add_stats, cfg_file, mode, observe_trimmed, save_raw_text, shrink  # noqa: E402
 from trim import ab_gate, classify, drop_raw, enabled as bash_trim_enabled, note as bash_note  # noqa: E402
 
 # Cowork 在使用者電腦上跑指令的工具。輸出是純文字的 shell 結果，比照 Bash 瘦身（開關也跟 Bash 瘦身一樣）。
 DEVICE_SHELL = re.compile(r"^mcp__.+__device_bash$")
 
-try:
-    from compact import lang, hub
-except Exception:  # pragma: no cover
-    lang = lambda: "en"  # noqa: E731
-    hub = lambda sub="": ("/chutora " + sub).rstrip()  # noqa: E731
+from core.lang import lang  # noqa: E402
+from core.paths import conf_dir  # noqa: E402
+from entry import hub  # noqa: E402
 
 # 各模式：(超過幾字元才處理, 陣列保留幾筆, 字串欄位最長幾字元)
 LIMITS = {

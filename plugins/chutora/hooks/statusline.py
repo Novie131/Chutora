@@ -26,15 +26,8 @@
 import json, os, re, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from compact import compact_point, remind_tokens
-try:
-    from compact import remind_enabled
-except ImportError:  # 舊版 compact.py
-    remind_enabled = lambda: False  # noqa: E731
-try:
-    from compact import lang
-except ImportError:  # 舊版 compact.py
-    lang = lambda: "en"  # noqa: E731
+from compact import compact_point, remind_enabled, remind_tokens  # noqa: E402
+from core.lang import lang  # noqa: E402
 try:
     import deck
 except Exception:  # 狀態列資料夾裡沒有 deck.py（舊版同步）時，只顯示閒置版

@@ -23,15 +23,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-try:
-    from compact import lang, hub
-except Exception:  # pragma: no cover
-    lang = lambda: "en"  # noqa: E731
-    hub = lambda sub="": ("/chutora " + sub).rstrip()  # noqa: E731
-
-
-def conf_dir():
-    return os.path.join(os.path.expanduser("~"), ".claude", "chutora")
+from core.lang import lang  # noqa: E402
+from core.paths import conf_dir  # noqa: E402
+from entry import hub  # noqa: E402
 
 
 KEEP_RAW = 50
@@ -332,8 +326,8 @@ def drop_raw(path):
 def observe_trimmed(data, orig_chars, saved_chars, kind):
     """觀察紀錄：這次真的瘦身了（只寫檔、不輸出，不增加 token）。"""
     try:
-        import observe
-        observe.note(data, "trimmed", kind=kind, orig_chars=int(orig_chars), saved_chars=int(saved_chars))
+        import journal
+        journal.note(data, "trimmed", kind=kind, orig_chars=int(orig_chars), saved_chars=int(saved_chars))
     except Exception:
         pass
 

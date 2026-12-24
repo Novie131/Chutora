@@ -12,9 +12,7 @@ import hashlib
 import os
 import re
 
-
-def conf_dir():
-    return os.path.join(os.path.expanduser("~"), ".claude", "chutora")
+from core.paths import conf_dir
 
 
 def start_dir(cwd=None):
@@ -52,6 +50,26 @@ def git_root(start):
             break
         d = parent
     return None, None
+
+
+def current_branch(cwd):
+    """目前分支名稱；不在 git repo 或 detached HEAD 回傳 None。不跑 git 指令。"""
+    r, _ = git_root(cwd)
+    if not r:
+        return None
+    g = os.path.join(r, ".git")
+    try:
+        if os.path.isfile(g):
+            with open(g) as f:
+                m = re.match(r"\s*gitdir:\s*(.+?)\s*$", f.read())
+            g = m.group(1) if m else g
+            g = g if os.path.isabs(g) else os.path.join(r, g)
+        with open(os.path.join(g, "HEAD")) as f:
+            head = f.read().strip()
+    except OSError:
+        return None
+    m = re.match(r"^ref:\s*refs/heads/(.+)$", head)
+    return m.group(1) if m else None
 
 
 def remote_url(gitdir):

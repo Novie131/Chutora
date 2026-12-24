@@ -16,14 +16,12 @@
 import json, os, re, time
 from datetime import datetime
 
+from core.paths import conf_dir
+
 VERSION = 1
 CHARS_PER_TOKEN = 4  # ASCII 每 token 約 4 字元
 NONASCII_TOKENS = 1.0  # 非 ASCII（主要是 CJK）每字約 1 token
 WEEKDAY = {"zh": "一二三四五六日", "en": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]}
-
-
-def conf_dir():
-    return os.path.join(os.path.expanduser("~"), ".claude", "chutora")
 
 
 def path():

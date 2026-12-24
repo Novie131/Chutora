@@ -14,13 +14,11 @@ import os
 import re
 import time
 
+from core.paths import conf_dir
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 STALE_SEC = 30 * 60   # running 超過 30 分鐘沒收到結束事件就當作遺失
 KEEP_FILES = 40        # activity 目錄最多保留幾個 session
-
-
-def conf_dir():
-    return os.path.join(os.path.expanduser("~"), ".claude", "chutora")
 
 
 def act_dir():

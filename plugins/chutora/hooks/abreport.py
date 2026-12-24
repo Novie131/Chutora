@@ -42,7 +42,7 @@ MIN_N, EARLY_N = 10, 25
 def en():
     try:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        from compact import lang
+        from core.lang import lang
         return lang() == "en"
     except Exception:
         return False

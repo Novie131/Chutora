@@ -11,6 +11,7 @@
 import json, os, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from core.paths import conf_dir  # noqa: E402
 
 PROMPTS = 5
 PROMPT_CHARS = 200
@@ -42,7 +43,7 @@ def snapshot_path(data, create=False):
     mem = os.path.join(pd, "claude-memory")
     if os.path.isdir(mem):
         return os.path.join(mem, "handoff-auto.md")
-    d = os.path.join(projectid.conf_dir(), "handoff")
+    d = os.path.join(conf_dir(), "handoff")
     if create:
         os.makedirs(d, exist_ok=True)
     return os.path.join(d, projectid.project_id(pd) + ".md")
@@ -172,7 +173,7 @@ def build(data, lng, now=None):
 
 
 def write(data, now=None):
-    from compact import lang
+    from core.lang import lang
     from redact import redact
     text = build(data, lang(), now)
     if text is None:

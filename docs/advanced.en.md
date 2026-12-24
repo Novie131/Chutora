@@ -409,7 +409,7 @@ chutora/
 │   ├── .claude-plugin/plugin.json
 │   ├── agents/                       ← worker / worker-hard / bulk / librarian / harvester / security-review / security-test
 │   ├── skills/                       ← handoff / research / usage-stats / route-setup / evidence-analysis / security-review / security-test / toolprune / harness-tune / chutora
-│   ├── hooks/                        ← SessionStart injection, context-length reminder, loop guard, modes/ (three modes), weekly.py (weekly recap), trim.py (noisy-output trimming), dedup.py (read dedup), mcptrim.py (MCP output trimming), ask.py (clarify reminder), guard.py (danger guard), observe.py (observation log), decide.py (decision engine), changes.py (change log), memmeta.py (memory identity), projectid.py, redact.py
+│   ├── hooks/                        ← SessionStart injection, context-length reminder, loop guard, modes/ (three modes), weekly.py (weekly recap), trim.py (noisy-output trimming), dedup.py (read dedup), mcptrim.py (MCP output trimming), ask.py (clarify reminder), guard.py (danger guard), observe.py (observation log), decide.py (decision engine), changes.py (change log), memmeta.py (memory identity), projectid.py, redact.py, journal.py (observation log writer), entry.py (entry command name), core/ (plain functions that know nothing about Claude Code: paths, language, shell command parsing)
 │   (templates are in skills/route-setup/templates/: MEMORY.md, knowledge-base guide, Explore, Haiku-layer example)
 ├── plugins/agent-board/              ← subagent board mod (optional)
 ├── plugins/reply-detail/             ← reply format mod (optional)

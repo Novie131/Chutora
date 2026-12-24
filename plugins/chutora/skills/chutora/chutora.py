@@ -32,7 +32,8 @@ HOOKS = hooks_dir()
 if HOOKS:
     sys.path.insert(0, HOOKS)
 try:
-    from compact import lang as _lang, remind_tokens, compact_point
+    from compact import compact_point, remind_tokens
+    from core.lang import lang as _lang
 except Exception:
     _lang = lambda: "en"  # noqa: E731
     remind_tokens = lambda: 100000  # noqa: E731
