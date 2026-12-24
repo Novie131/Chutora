@@ -564,7 +564,7 @@ def pending(pd=None, transcript=None):
 
 
 def _summ(c, n=60):
-    from redact import short
+    from core.redact import short
     return short(re.sub(r"^Bash:\s*", "", str(c.get("summary") or "")), n)
 
 
@@ -1000,7 +1000,7 @@ def _key(text, limit, strict):
     """存進 decisions.jsonl 的寫法：一般存前 limit 字（遮罩金鑰，和 observe 的「選擇存前 40 字」一致）；
     嚴格隱私（/chutora observe privacy strict）只存 sha256 前 12 字元，照樣比得出同一個選項。"""
     import hashlib
-    from redact import short
+    from core.redact import short
     t = re.sub(r"\s+", " ", str(text or "")).strip()
     return "h:" + hashlib.sha256(t.encode("utf-8")).hexdigest()[:12] if strict else short(t, limit)
 

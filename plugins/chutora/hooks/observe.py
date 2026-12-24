@@ -30,23 +30,16 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from core.redact import short  # noqa: E402
+from core.signals import CORRECTION, ERROR_HINT  # noqa: E402
 from journal import agent_of, append, enabled, now, strict  # noqa: E402
-from redact import short  # noqa: E402
 
 STATE_SESS_CAP = 20
 STATE_SIG_CAP = 60
 
-CORRECTION = re.compile(
-    r"(不對|錯了|搞錯|弄錯|我不是要這個|不是我要的|不是這樣|不是這個意思|你誤會|誤會了|別這樣做|不要這樣做|重做一次|"
-    r"\bthat'?s (?:wrong|not (?:it|right|what i (?:asked|meant|wanted)))\b|\bthat is (?:wrong|not what)\b|"
-    r"\bnot what i (?:asked|meant|wanted)\b|\byou misunderstood\b|\bwrong (?:file|approach|place|one)\b|"
-    r"\b(?:undo|revert) (?:that|this|it)\b|\bno,? (?:that'?s|this is) not\b|\bi didn'?t ask (?:for|you to)\b)",
-    re.I)
 CHOICE = re.compile(
     r"^\s*(?:\d{1,2}|[a-dA-D]|(?:選|就|用)\s*\S{1,8}|第\s*[一二三四五六七八九十\d]+\s*(?:個|項|種|題|案)?|"
     r"(?:option|choice)\s*\w{1,4}|(?:the )?(?:first|second|third|last) one)\s*[。.!！]?\s*$", re.I)
-ERROR_HINT = ("error", "exception", "traceback", "failed", "not found", "no such file", "permission denied",
-              "fatal:", "refused", "timed out", "錯誤", "失敗", "找不到", "無法")
 
 
 def rel(path, root):

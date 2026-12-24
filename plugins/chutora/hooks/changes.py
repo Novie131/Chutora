@@ -22,7 +22,7 @@ import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from redact import short  # noqa: E402
+from core.redact import short  # noqa: E402
 
 FIELDS = ("id", "ts", "action", "summary", "restore_point", "notified", "user_response", "source", "session")
 

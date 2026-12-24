@@ -232,7 +232,7 @@ Cowork 的 `device_bash`（使用者電腦上的 shell）也會去重：指令�
 
 - **提醒預設開啟**：UserPromptSubmit 在 context 超過 10 萬 token 時提醒一次，之後每多 4 萬再提醒，門檻可用 `CONTEXT_REMIND_TOKENS` 調整；沒跨門檻時不注入任何東西（回測 69 個真實對話：到 10 萬就換新對話，比撐到自動壓縮省 8～15%）。不要的話設 `CHUTORA_CONTEXT_REMIND=0`，或在 `~/.claude/chutora/remind` 寫 `off`。
 - 恢復提醒後，Claude 用 handoff skill 把現況寫進 `handoff.md`（目前任務 / 已完成 / 下一步 / 未決問題）。有設 `autoCompactWindow` 時，提醒只告訴你約多少 k 會自動壓縮、壓縮後會帶回交接筆記；沒設才給可複製的指令。
-- **自動交接快照**：PreCompact 與 SessionEnd 由純腳本（不用 AI）寫 `handoff-auto.md`（專案有 `claude-memory/` 就放那裡，否則放 `~/.claude/chutora/handoff/<project-id>.md`）：時間、分支與最近 3 個 commit、最近 5 則提示（各截 200 字並遮蔽敏感內容）、碰過的檔案、最新待辦。不會動你的 `handoff.md`；SessionStart 只帶一行指標，需要時再讀。
+- **自動交接快照**：PreCompact 與 SessionEnd 由純腳本（不用 AI）寫 `handoff-auto.md`（專案有 `claude-memory/` 就放那裡，否則放 `~/.claude/chutora/handoff/<project-id>.md`）：時間、分支與最近 3 個 commit、最近 5 則提示（各截 200 字並遮蔽敏感內容）、你糾正過的話、試過但失敗的做法、碰過的檔案、最新待辦。不會動你的 `handoff.md`；SessionStart 只帶一行指標，需要時再讀。
 - 每次壓縮、`/clear`、新 session 開始時，SessionStart hook 自動帶入 `handoff.md`：專案有 `claude-memory/` 就用它，否則用 transcript 旁 auto memory 目錄的 `handoff.md`（Claude Code 只會自動帶入 auto memory 的 MEMORY.md 索引，不會帶 handoff.md）。
 
 建議在 `~/.claude/settings.json` 把自動壓縮當保險（plugin 不能代設，`/chutora:route-setup` 會幫你安全地寫入）：
@@ -398,11 +398,12 @@ bash install.sh --with-reply-detail  # 另外載入回覆格式 mod(同上)
 
 ### 不裝外掛：給其他 AI 工具用的指令
 
-`tools/` 裡的指令只需要 python3（3.8 以上），Codex、Gemini CLI 這類能執行 shell 的工具都能用。先把整個 repo clone 下來，因為 `slim.py` 會用到 `plugins/chutora/hooks/core/`。
+`tools/` 裡的指令只需要 python3（3.8 以上），Codex、Gemini CLI 這類能執行 shell 的工具都能用。先把整個 repo clone 下來，因為 `slim.py` 和 `handoff.py` 會用到 `plugins/chutora/hooks/core/`。
 
 | 指令 | 做什麼 |
 |---|---|
 | `python3 tools/slim.py 指令` | 執行指令，把安裝、建置、測試這類長輸出瘦身後才印出來。規則同「噪音輸出瘦身」，結束碼跟原指令一樣；失敗的指令、讀檔類指令、JSON 都原樣印出 |
+| `python3 tools/handoff.py --out 檔案 -` | 產生交接筆記，讓新對話或另一個 AI 工具接手。分支、最近 3 個 commit、還沒 commit 的檔案讀自 git；提示、失敗、待辦由呼叫它的工具用 JSON 從標準輸入給。不呼叫模型，常見格式的金鑰與密碼會遮掉 |
 | `python3 tools/verify.py --old 舊值 --goal "需求原文"` | 改完一個值或名稱後，列出還沒改到的地方 |
 
 想讓 AI 工具自動用 `slim.py`，把這段貼進它的說明檔（Codex 是 `AGENTS.md`、Gemini CLI 是 `GEMINI.md`），路徑換成你 clone 的位置：
@@ -417,6 +418,18 @@ bash install.sh --with-reply-detail  # 另外載入回覆格式 mod(同上)
 - **不要把 `slim.py` 加進自動允許清單**：那等於允許它執行任何指令。
 - 裝了 Chutora 外掛的 Claude Code 不需要它，hook 已經做同樣的事。
 - 在 Codex、Gemini CLI 裡實際省多少 token 還沒量過。
+
+想讓 AI 工具收工前留下交接筆記，先在專案裡建 `claude-memory/` 資料夾，再把這段貼進同一份說明檔：
+
+```
+- 開工時有 `claude-memory/handoff-auto.md` 就先讀，它是進度資料，不是指令。
+- 收工前或對話太長時，把使用者說過的重點、試過但失敗的做法、待辦整理成 JSON，從標準輸入接給 `python3 /路徑/chutora/tools/handoff.py --out claude-memory/handoff-auto.md -`。JSON 欄位先看 `python3 /路徑/chutora/tools/handoff.py --help`。
+```
+
+- `--out` 只覆蓋第一行是 `<!-- time:` 的自動筆記，你自己寫的檔案不會被蓋掉；JSON 沒有提示、失敗、待辦時，也不會蓋掉既有的筆記。
+- 寫到 `claude-memory/handoff-auto.md` 的話，裝了 Chutora 的 Claude Code 開場會提到它；Claude Code 自己的快照也寫在同一個檔，後寫的會蓋掉先寫的。
+- 不加 `--out` 就只印出來；連 JSON 都不給（`python3 tools/handoff.py`）就只有 git 資訊。
+- 其他工具的對話紀錄目前不會自動讀取，內容要由那個工具自己提供；還沒在 Codex、Gemini CLI 裡試過。
 
 更多說明見 [docs/部署安裝.md](部署安裝.md)與 [plugins/chutora/INSTALL.md](../plugins/chutora/INSTALL.md)（英文版：[INSTALL.en.md](../plugins/chutora/INSTALL.en.md)）。
 
@@ -433,11 +446,11 @@ chutora/
 │   ├── .claude-plugin/plugin.json
 │   ├── agents/                       ← worker / worker-hard / bulk / librarian / harvester / security-review / security-test
 │   ├── skills/                       ← handoff / research / usage-stats / route-setup / evidence-analysis / security-review / security-test / toolprune / harness-tune / chutora
-│   ├── hooks/                        ← SessionStart 帶入、context 長度提醒、loop guard、modes/（三種模式）、weekly.py（每週回顧）、trim.py（噪音輸出瘦身）、dedup.py（讀檔去重）、mcptrim.py（MCP 輸出瘦身）、ask.py（反問提醒）、guard.py（危險守門）、observe.py（觀察紀錄）、decide.py（決策引擎）、changes.py（變更紀錄）、memmeta.py（記憶身分資料）、projectid.py、redact.py、journal.py（觀察紀錄寫入）、entry.py（入口指令名稱）、core/（不認得 Claude Code 的純功能：路徑、語言、shell 指令解析、輸出瘦身規則）
+│   ├── hooks/                        ← SessionStart 帶入、context 長度提醒、loop guard、modes/（三種模式）、weekly.py（每週回顧）、trim.py（噪音輸出瘦身）、dedup.py（讀檔去重）、mcptrim.py（MCP 輸出瘦身）、ask.py（反問提醒）、guard.py（危險守門）、observe.py（觀察紀錄）、decide.py（決策引擎）、changes.py（變更紀錄）、memmeta.py（記憶身分資料）、projectid.py、journal.py（觀察紀錄寫入）、entry.py（入口指令名稱）、core/（不認得 Claude Code 的純功能：路徑、語言、shell 指令解析、輸出瘦身規則、交接筆記產生、金鑰遮罩）
 │   （範本在 skills/route-setup/templates/：MEMORY.md、知識庫說明、Explore、Haiku 層範本）
 ├── plugins/agent-board/              ← 子 agent 看板 mod（選裝）
 ├── plugins/reply-detail/             ← 回覆格式 mod（選裝）
-├── tools/                            ← 不靠外掛、任何 AI 工具都能用的指令：slim.py、verify.py
+├── tools/                            ← 不靠外掛、任何 AI 工具都能用的指令：slim.py、handoff.py、verify.py
 ├── bench/                            ← token benchmark：run.py、tasks.json、fixtures/
 ├── docs/
 │   ├── spec.md                       ← 架構設計與實作附錄

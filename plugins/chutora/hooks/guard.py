@@ -532,7 +532,7 @@ def log_change(data, decision, hits, user_hit, bypass=False):
         rules = [h[0] for h in hits] + ["user:" + line for _, line in user_hit]
         try:
             import journal
-            from redact import short
+            from core.redact import short
             journal.append({"ts": journal.now(), "session": data.get("session_id"), "agent": journal.agent_of(data),
                             "signal": "guard_" + decision, "tool": tool, "summary": short(subj, 160),
                             "rules": rules, "bypass_deny": True if bypass else None}, data.get("cwd"))

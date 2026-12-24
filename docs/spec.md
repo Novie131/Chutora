@@ -128,7 +128,7 @@ chutora/
 │   ├── session-start.sh    ← 純 sh + awk
 │   ├── guide.md            ← session-start.sh 輸出的分工慣例
 │   ├── run-python.sh       ← 找不到可用 python3 就安靜跳過
-│   ├── core/               ← 不認得 Claude Code 的純功能（路徑、語言、shell 指令解析、輸出瘦身規則），只用標準庫，不能匯入 hook
+│   ├── core/               ← 不認得 Claude Code 的純功能（路徑、語言、shell 指令解析、輸出瘦身規則、交接筆記產生、金鑰遮罩、糾正與錯誤的判斷字詞），只用標準庫，不能匯入 hook
 │   ├── entry.py            ← 訊息裡的入口指令名稱（依安裝方式）
 │   ├── journal.py          ← 觀察紀錄的開關、隱私與寫入，各 hook 共用
 │   ├── compact.py          ← 壓縮點（autoCompactWindow − buffer）與提醒門檻，statusline 與 context-check 共用
@@ -346,7 +346,7 @@ worker、worker-hard、bulk 的回報前兩行固定:
 
 目標:使用者不需要手動 `/clear`。流程:
 
-1. context 到 10 萬(`DEFAULT_REMIND`,可用 `CONTEXT_REMIND_TOKENS` 覆寫):UserPromptSubmit hook 提醒(預設開啟,可關);另外 PreCompact／SessionEnd 的 `snapshot.py` 純腳本寫 `handoff-auto.md`(時間、分支與最近 3 commit、最近 5 則提示、碰過的檔案、最新待辦),SessionStart 只帶一行指標;有設 `autoCompactWindow` 時,Claude 先依 handoff skill 更新 `handoff.md`,再用一句話告知「約 N k 會自動壓縮、壓縮後自動帶回交接筆記」,不再給 /compact、/rewind 指令選單;沒設才維持三選一可複製指令。
+1. context 到 10 萬(`DEFAULT_REMIND`,可用 `CONTEXT_REMIND_TOKENS` 覆寫):UserPromptSubmit hook 提醒(預設開啟,可關);另外 PreCompact／SessionEnd 的 `snapshot.py` 純腳本寫 `handoff-auto.md`(時間、分支與最近 3 commit、最近 5 則提示、使用者糾正過的話、試過但失敗的做法、碰過的檔案、最新待辦),SessionStart 只帶一行指標;有設 `autoCompactWindow` 時,Claude 先依 handoff skill 更新 `handoff.md`,再用一句話告知「約 N k 會自動壓縮、壓縮後自動帶回交接筆記」,不再給 /compact、/rewind 指令選單;沒設才維持三選一可複製指令。
 2. 約 12 萬(`autoCompactWindow` 153000 扣 buffer 約 33k;buffer 是作者機器實測、未確認固定,寫入後用 `/context` 確認):Claude Code 自動壓縮。(提醒開啟時)10 萬提醒到 12 萬壓縮之間留 2 萬緩衝寫 handoff。
 3. 壓縮後 SessionStart(matcher `startup|clear|compact`)hook 自動帶回 handoff 全文:專案有 `claude-memory/` 就用它;沒有時從 stdin JSON 的 `transcript_path` 取上層目錄的 `memory/handoff.md`(去掉 HTML 註解與空行,上限 80 行,標題寫明路徑)。仍刻意不帶 auto memory 的 `MEMORY.md`(Claude Code 本來就會帶,重複只會多付費)。
 
@@ -373,7 +373,7 @@ Chutora 要在 **Cowork（Claude Desktop）、Claude Code CLI、VS Code 擴充�
 - **通用層**（換平台照樣能用）：交接筆記與記憶放在連接資料夾、規劃／執行／大量讀取的分工、反問與回覆語言規則。本質是說明文字加資料夾裡的檔案；Codex 用 `AGENTS.md` 讀同樣的內容。
 - **平台層**（每個平台各接一次）：hook（瘦身、去重、守門、決策引擎、狀態列）。
 
-另外 `tools/` 放不靠外掛的指令，任何能執行 shell 的工具都能用：`slim.py`（包住指令，把輸出瘦身）與 `verify.py`（列出漏改的舊值）。`slim.py` 與 hook 的 `trim.py` 共用 `hooks/core/slim.py` 的規則，所以要整個 repo clone 下來才能跑；外掛打包不含 `tools/`。`guard.py` 認得 `tools/slim.py`，包在裡面的指令照樣檢查。
+另外 `tools/` 放不靠外掛的指令，任何能執行 shell 的工具都能用：`slim.py`（包住指令，把輸出瘦身）、`handoff.py`（產生交接筆記）與 `verify.py`（列出漏改的舊值）。`slim.py` 與 hook 的 `trim.py` 共用 `hooks/core/slim.py`，`handoff.py` 與 hook 的 `snapshot.py` 共用 `hooks/core/handoff.py`，所以要整個 repo clone 下來才能跑。`snapshot.py` 只負責讀 Claude Code 的對話紀錄；要接別家工具，就另寫一支讀它的紀錄、填 `Facts`，或輸出 JSON 給 `tools/handoff.py`；外掛打包不含 `tools/`。`guard.py` 認得 `tools/slim.py`，包在裡面的指令照樣檢查。
 
 | 平台 | 狀態（2026-11-09） | 備註 |
 |---|---|---|

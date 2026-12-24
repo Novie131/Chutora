@@ -1,4 +1,4 @@
-"""觀察 hook（observe.py）、專案 id（projectid.py）、遮罩（redact.py）與變更紀錄（changes.py）的測試。"""
+"""觀察 hook（observe.py）、專案 id（projectid.py）、遮罩（core/redact.py）與變更紀錄（changes.py）的測試。"""
 import json
 import os
 
@@ -18,7 +18,7 @@ sys.path.insert(0, str(HOOKS))
 
 import changes  # noqa: E402
 import projectid  # noqa: E402
-from redact import redact, short  # noqa: E402
+from core.redact import redact, short  # noqa: E402
 
 
 class ObserveTest(unittest.TestCase):

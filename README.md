@@ -114,7 +114,7 @@
 | 功能 | 觸發 | 做什麼 |
 |---|---|---|
 | context 長度提醒 | 預設開啟 | 超過 10 萬 token 提醒一次，之後每多 4 萬再提醒（可用 `CONTEXT_REMIND_TOKENS` 調整）；平常不加任何 token（回測 69 個真實對話：到 10 萬就換新對話，比撐到自動壓縮省 8～15%）。不要的話設 `CHUTORA_CONTEXT_REMIND=0`，或在 `~/.claude/chutora/remind` 寫 `off` |
-| 自動交接快照 | 自動 | PreCompact（壓縮前）與 SessionEnd（結束時）由純腳本寫 `handoff-auto.md`：時間、分支與最近 3 個 commit、最近 5 則提示、碰過的檔案、最新待辦；不動你的 `handoff.md`，新對話只帶一行指標 |
+| 自動交接快照 | 自動 | PreCompact（壓縮前）與 SessionEnd（結束時）由純腳本寫 `handoff-auto.md`：時間、分支與最近 3 個 commit、最近 5 則提示、你糾正過的話、試過但失敗的做法、碰過的檔案、最新待辦；不動你的 `handoff.md`，新對話只帶一行指標 |
 | `handoff` | 指令 | 把目前任務、已完成、下一步、未決問題寫進 `handoff.md`，之後可以放心 `/clear`。說「交接一下」也會觸發 |
 | 交接筆記自動帶回 | 自動 | 新對話、`/clear`、自動壓縮之後，自動帶入分工慣例、記憶索引與 `handoff.md` |
 | 用量狀態列 | 選裝 | 顯示 `Opus │ 5h 42%(2h13m) │ 週 18%(週四23:15) │ ctx 95k │ 上輪 12.3k │ 淨≈-1.2k │ 本次 12k tok`：5 小時與每週額度（附重置時間）、context、上一輪 token、淨省≈、本 session 總量。「淨≈」是估算的省下量減去外掛固定開銷，照實顯示，可能是負的 |
