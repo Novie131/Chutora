@@ -49,7 +49,7 @@ plugin 沒辦法自己設定主狀態列。plugin 安裝的用 `/chutora:route-s
 
 ### install.sh 安裝後 loop guard 沒作用
 
-0.12.0 以前的 install.sh 印出的 hooks 片段少了 PostToolUse。重跑 `bash install.sh`，把新印出的片段合併進 `~/.claude/settings.json`。`/chutora doctor` 會檢查這一項。
+0.12.0 以前的 install.sh 印出的 hooks 片段少了 PostToolUse；0.16.0-beta.16（含）以前的片段在 PostToolUseFailure 少了 `post-tool.py`（失敗的指令只走這個事件，少了就抓不到）。重跑 `bash install.sh`，把新印出的片段合併進 `~/.claude/settings.json`。`/chutora doctor` 只檢查 `post-tool.py` 有沒有登記，不會發現它少掛了哪個事件。
 
 ### loop guard 太敏感或不夠敏感
 
