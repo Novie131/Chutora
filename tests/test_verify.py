@@ -97,11 +97,32 @@ class VerifyTest(unittest.TestCase):
             ("49.99", ["49.99", "cents = 4999"], ["149.99", "49.995"]),
             ("on_hold", ["on_hold", "on-hold", "onHold", "ON_HOLD"], ["on_holder", "hold"]),
             ("/foo\\d/", ["foo1"], ["foo"]),
+            # 緊貼中文；全形與不換行空白照樣算空白；自訂正規式的 \w 仍然比得到中文
+            ("10", ["最多10件", "n <\u300011"], ["共110件", "v10版", "1.10版"]),
+            ("5%", ["打5%折", "加收5/100", "費率0.05倍", "5\u3000%", "5\u00a0%"], ["打15%折"]),
+            ("5%", ["打5％折", "5\u3000％"], ["打15％折"]),
+            ("5％", ["打5％折", "打5%折", "0.05"], ["x = 5", "打15％折"]),   # --old 本身給全形也算百分比
+            ("49.99", ["售價49.99元"], ["售價149.99元"]),
+            ("/最多\\w+件/", ["最多十件"], ["最多件"]),
         ]:
             for line in yes:
                 self.assertTrue(hit(old, line), (old, line))
             for line in no:
                 self.assertFalse(hit(old, line), (old, line))
+
+    def test_value_glued_to_chinese_is_reported(self):
+        msg = {"msg.py": 'A = "最多10件"\nB = "打5%折"\nC = "滿50元免運"\n',
+               "msg.json": '{"a": "最多10件",\n "b": "打5%折",\n "c": "滿50元免運"}\n'}
+        d = self.repo({"limit.py": 'MAX_QTY = 10\nRATE = "5%"\nFREE = 50\n', **msg})
+        self.write(d, {"limit.py": 'MAX_QTY = 20\nRATE = "8%"\nFREE = 80\n'})
+        for old, line in (("10", 1), ("5%", 2), ("50", 3)):
+            likely, same = v.verify(str(d), [old])
+            self.assertEqual({(h[1], h[2]) for h in likely + same}, {("msg.py", line), ("msg.json", line)}, old)
+
+    def test_change_on_line_glued_to_chinese_counts_as_touched(self):
+        d = self.repo({"a.py": 'A = "最多10件"\n'})
+        self.edit(d, "a.py", "10", "20")
+        self.assertNotIn("沒有動到", self.run_cli(d, "--old", "10")[1])
 
     def test_prose_dates_and_format_width_are_ignored(self):
         d = self.repo({"cart.py": "MAX_QTY = 10\n",

@@ -31,6 +31,11 @@ increase decrease make add""".split())
 WINDOW = 15      # 命中行上下幾行內有相關的詞，才算「很可能漏改」
 MAX_SHOW = 20    # 最多列幾行，免得輸出灌爆 AI 的 context
 MAX_BYTES = 1_000_000
+# 數字前後只擋英數字與底線。不用 \w：它把中文也算進去，「最多10件」會漏掉。
+# 也不在比對時加 re.ASCII：那樣 \s 不再比全形空白，自訂的 /正規式/ 語意也會變。
+LEFT = r"(?<![A-Za-z0-9_.])"
+RIGHT = r"(?![A-Za-z0-9_])"
+PERCENT = "[%％]"  # 中文文案常用全形
 
 
 class CannotCheck(Exception):
@@ -50,7 +55,7 @@ def num(n):
     s = str(n)
     head = len(s) % 3 or 3
     grouped = s[:head] + "".join(f"[_,]?{s[i:i + 3]}" for i in range(head, len(s), 3))
-    return rf"(?<![\w.]){grouped}(?:\.0+)?(?!\w|\.\d)"
+    return rf"{LEFT}{grouped}(?:\.0+)?{RIGHT}(?!\.\d)"
 
 
 def scaled(n):
@@ -62,12 +67,12 @@ def patterns(old):
     """舊值 → 可能的寫法。"""
     if len(old) > 2 and old[0] == old[-1] == "/":
         return [old[1:-1]]
-    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*%", old)
+    m = re.fullmatch(rf"(\d+(?:\.\d+)?)\s*{PERCENT}", old)
     if m:
         p = float(m.group(1))
-        dec = [rf"(?<![\w.])(?:{re.escape(f'{v:.6f}'.rstrip('0'))}|{re.escape(f'{v:.6f}'.rstrip('0').lstrip('0'))})0*(?!\w)"
+        dec = [rf"{LEFT}(?:{re.escape(f'{v:.6f}'.rstrip('0'))}|{re.escape(f'{v:.6f}'.rstrip('0').lstrip('0'))})0*{RIGHT}"
                for v in (p / 100, 1 + p / 100, 1 - p / 100) if v % 1]
-        out = dec + [rf"(?<![\w.]){re.escape(f'{p:g}')}\s*%", rf"(?<![\w.]){re.escape(f'{p:g}')}\s*/\s*100(?!\w)"]
+        out = dec + [rf"{LEFT}{re.escape(f'{p:g}')}\s*{PERCENT}", rf"{LEFT}{re.escape(f'{p:g}')}\s*/\s*100{RIGHT}"]
         if (p * 100) % 1 == 0:
             out.append(num(int(p * 100)))
         if p and 100 / p % 1 == 0 and p < 100:
@@ -79,7 +84,7 @@ def patterns(old):
         out = [num(n), rf"(?:range\([^)]*|[<>]=?\s*){num(n + 1)}", rf"{num(n + 1)}\s*[<>]"]
         return out + ([scaled(n * 100), scaled(n * 1000)] if n else [])
     if re.fullmatch(r"\d+\.\d+", plain):
-        out = [rf"(?<![\w.]){re.escape(plain)}0*(?!\w)"]
+        out = [rf"{LEFT}{re.escape(plain)}0*{RIGHT}"]
         cents = round(float(plain) * 100, 6)
         return out + ([num(int(cents))] if cents >= 100 and cents % 1 == 0 else [])
     parts = [re.escape(w) for w in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+|[^\W\d_a-zA-Z]+", old)]
