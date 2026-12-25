@@ -163,6 +163,66 @@ class PostToolTest(unittest.TestCase):
         # 另一個 session 的同樣錯誤從頭算起
         self.assertEqual(self.run_hook(self.err(session="b", n=0)).stdout, "")
 
+    # --- 真正失敗的呼叫走 PostToolUseFailure ---
+
+    def failed(self, error, command="python3 -c x", session="f", **extra):
+        return dict({"hook_event_name": "PostToolUseFailure", "session_id": session, "tool_name": "Bash",
+                     "tool_input": {"command": command}, "error": error}, **extra)
+
+    def traceback_error(self, last):
+        return ("Exit code 1\nTraceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n"
+                f"    raise x\n{last}")
+
+    def context_of(self, payload):
+        out = self.run_hook(payload).stdout
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+
+    def test_failed_command_accumulates(self):
+        p = self.failed(self.traceback_error("ValueError: probe-alpha error"))
+        self.assertEqual(self.run_hook(p).stdout, "")
+        self.assertEqual(self.run_hook(p).stdout, "")
+        d = json.loads(self.run_hook(p).stdout)["hookSpecificOutput"]
+        self.assertEqual(d["hookEventName"], "PostToolUseFailure")
+        self.assertIn("valueerror: probe-alpha error", d["additionalContext"])
+
+    def test_error_words_in_successful_output_do_not_count(self):
+        for stdout in ("error: probe-beta", "    except OSError:", "        raise ValueError(x)",
+                       "Traceback (most recent call last):", "test failed, command not found"):
+            p = {"hook_event_name": "PostToolUse", "session_id": "ok", "tool_name": "Bash",
+                 "tool_input": {"command": "cat a"},
+                 "tool_response": {"stdout": stdout, "stderr": "", "interrupted": False, "isImage": False}}
+            for _ in range(6):
+                self.assertEqual(self.run_hook(p).stdout, "", stdout)
+        self.assertFalse((self.data / ".loop-guard-state.json").exists())
+
+    def test_interrupted_call_is_ignored(self):
+        p = self.failed("Exit code 130\nerror: aborted", is_interrupt=True)
+        for _ in range(6):
+            self.assertEqual(self.run_hook(p).stdout, "")
+
+    def test_different_tracebacks_do_not_accumulate(self):
+        for last in ("ValueError: a", "KeyError: b", "TypeError: c"):
+            self.assertEqual(self.run_hook(self.failed(self.traceback_error(last))).stdout, "")
+
+    def test_pytest_banners_are_not_the_signature(self):
+        for reason in ("ValueError: a", "KeyError: b", "TypeError: c"):
+            error = f"Exit code 1\n====== FAILURES ======\n______ test_x ______\nE   {reason}"
+            self.assertEqual(self.run_hook(self.failed(error, command="pytest")).stdout, "")
+
+    def test_silent_failures_merge_only_for_the_same_command(self):
+        for cmd in ("false", "test -f a", "test -f b"):
+            self.assertEqual(self.run_hook(self.failed("Exit code 1", command=cmd)).stdout, "")
+        same = self.failed("Exit code 1", command="grep secret-word x", session="g")
+        msg = [self.context_of(same) for _ in range(3)][-1]
+        self.assertIn("（沒有錯誤訊息）", msg)
+        self.assertNotIn("@", msg)
+        # 指令內容不寫進狀態檔
+        self.assertNotIn("secret-word", (self.data / ".loop-guard-state.json").read_text())
+
+    def test_failure_event_does_not_record_usage(self):
+        self.run_hook(self.failed("Exit code 1"))
+        self.assertEqual(self.usage(), {})
+
     # --- usage logging ---
 
     def test_usage_is_recorded(self):
@@ -269,6 +329,17 @@ class DelegateNudgeTest(unittest.TestCase):
         tp.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
         payload = {"session_id": "sub", "agent_id": "ag1", "tool_name": "Edit", "transcript_path": str(tp),
                    "tool_input": {"file_path": "/x/a.py"}, "tool_response": {"content": "ok"}}
+        out = subprocess.run([sys.executable, str(POST_TOOL)], input=json.dumps(payload), text=True,
+                             capture_output=True, env=self.env(), timeout=30).stdout
+        self.assertEqual(out, "")
+
+    def test_failed_calls_never_nudge(self):
+        rows = self.write([], calls=[self.call(), self.call(), self.call()])
+        tp = self.tmp / "t-fail.jsonl"
+        tp.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+        payload = {"hook_event_name": "PostToolUseFailure", "session_id": "fail", "tool_name": "Edit",
+                   "transcript_path": str(tp), "tool_input": {"file_path": "/x/a.py"},
+                   "error": "String to replace not found in file."}
         out = subprocess.run([sys.executable, str(POST_TOOL)], input=json.dumps(payload), text=True,
                              capture_output=True, env=self.env(), timeout=30).stdout
         self.assertEqual(out, "")

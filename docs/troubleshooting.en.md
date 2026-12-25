@@ -49,7 +49,7 @@ An old version is still installed: `smart-agent-route` (0.10.0 and earlier) or `
 
 ### Loop guard does nothing after an install.sh install
 
-Before 0.12.0, the hooks snippet printed by install.sh was missing PostToolUse. Re-run `bash install.sh` and merge the new snippet into `~/.claude/settings.json`. `/chutora doctor` checks this.
+Before 0.12.0, the hooks snippet printed by install.sh was missing PostToolUse; up to 0.16.0-beta.16 it was missing `post-tool.py` under PostToolUseFailure (failed commands only fire that event, so loop guard never saw them). Re-run `bash install.sh` and merge the new snippet into `~/.claude/settings.json`. `/chutora doctor` only checks that `post-tool.py` is registered, not which events it is missing from.
 
 ### Loop guard is too sensitive or not sensitive enough
 

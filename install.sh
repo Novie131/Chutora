@@ -232,6 +232,7 @@ hook 不會自動啟用:本腳本不改你的 settings.json。要啟用請把下
     { "hooks": [{ "type": "command", "command": "sh ~/.claude/hooks/chutora/run-python.sh ~/.claude/hooks/chutora/activity.py" }] }
   ],
   "PostToolUseFailure": [
+    { "hooks": [{ "type": "command", "command": "sh ~/.claude/hooks/chutora/run-python.sh ~/.claude/hooks/chutora/post-tool.py" }] },
     { "hooks": [{ "type": "command", "command": "sh ~/.claude/hooks/chutora/run-python.sh ~/.claude/hooks/chutora/activity.py" }] },
     { "hooks": [{ "type": "command", "command": "sh ~/.claude/hooks/chutora/run-python.sh ~/.claude/hooks/chutora/observe.py" }] }
   ],

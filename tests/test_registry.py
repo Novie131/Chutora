@@ -48,6 +48,9 @@ class RegistryTest(unittest.TestCase):
         self.assertIn(("PreToolUse", "Bash|Write|Edit|MultiEdit|NotebookEdit|Read|mcp__.*__device_bash", "guard.py"), pairs)
         for ev in ("PostToolUse", "PostToolUseFailure", "SubagentStop", "UserPromptSubmit"):
             self.assertIn((ev, "", "observe.py"), pairs)
+        # 失敗的工具呼叫只走 PostToolUseFailure，loop guard 兩個事件都要掛
+        for ev in ("PostToolUse", "PostToolUseFailure"):
+            self.assertIn((ev, "", "post-tool.py"), pairs)
 
 
 if __name__ == "__main__":
