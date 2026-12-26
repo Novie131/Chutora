@@ -6,6 +6,7 @@ from check_run import Bad
 
 NONE = "無"
 DEFAULT_TIMEOUT, MAX_TIMEOUT = 30, 300
+SLOW_AFTER = 30  # 全套給了至少這麼多秒還沒跑完，才准指定只跑哪幾支測試
 
 
 def words(data, key):
@@ -22,7 +23,7 @@ def is_regex(old):
 
 
 def parse(raw):
-    """填單 JSON → {old, manual, goal, skipped, tests, timeout}；格式不對丟 Bad。"""
+    """填單 JSON → {old, manual, goal, skipped, tests, timeout, test_files}；格式不對丟 Bad。"""
     if not isinstance(raw, dict):
         raise Bad("填單要是一個 JSON 物件")
     olds = words(raw, "old")
@@ -59,7 +60,9 @@ def parse(raw):
     timeout = raw.get("timeout")
     if type(timeout) is not int or timeout < 0:
         timeout = DEFAULT_TIMEOUT
-    return {"old": olds, "manual": manual, "goal": goal, "skipped": skipped,
+    # 平常的填單說明不提這一格；全套跑不完時退回訊息才教怎麼填。None 是沒寫，[] 是填「無」
+    test_files = None if raw.get("test_files") is None else words(raw, "test_files")
+    return {"old": olds, "manual": manual, "goal": goal, "skipped": skipped, "test_files": test_files,
             "tests": tests.strip() if isinstance(tests, str) and tests.strip() else None,
             "timeout": min(max(timeout, 1), MAX_TIMEOUT)}
 

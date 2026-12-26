@@ -13,15 +13,20 @@
 hook 只有在要退回給 AI 時才回 2，檢查程式自己出錯一律回 0，不擋人。
 只用標準庫，3.8 起可用。
 """
+import contextlib
 import json
 import os
+import re
 import shlex
 import sys
+import time
 
+import check_form
 import check_stop
 from check_form import NONE, covers, form_usage, mentioned_olds, parse
-from check_run import (GREEN, NONE_FOUND, RED, Bad, Snapshot, detect, head, is_ignored, line_key, materialized,
-                       probe_tree, run_goal, run_tests, scan, toplevel, tree_of)
+from check_run import (GREEN, NONE_FOUND, RED, UNKNOWN, Bad, Snapshot, detect, head, is_ignored, is_unittest_discover,
+                       line_key, materialized, one_file, probe_tree, run_goal, run_tests, scan, start_folder, toplevel,
+                       tree_files, tree_of, unfit)
 from check_state import Store, new_case, records
 
 INVOKE = "python3 " + shlex.quote(os.path.realpath(__file__))
@@ -168,6 +173,10 @@ def tool_used(store, data):
 
 # ---- open ----
 
+class NeedTestFiles(Bad):
+    """全套跑不完、單上又沒指定相關測試。不是 AI 寫錯，只是要多填一格。"""
+
+
 def open_form(store, raw_text):
     try:
         raw = json.loads(raw_text)
@@ -186,8 +195,9 @@ def open_form(store, raw_text):
     session["case"] = case
     try:
         summary = accept(case, raw, form)
-    except Bad:
-        case["form_rejected"] += 1
+    except Bad as e:
+        if not isinstance(e, NeedTestFiles):
+            case["form_rejected"] += 1
         store.save(session)
         raise
     store.save(session)
@@ -211,34 +221,40 @@ def accept(case, raw, form):
         # 單是改完才填的：掃描跟起點比，目標和測試要在起點那份檔案上試跑
         late = snap.tree != case["base_tree"] and snap.tree != case["quiet_tree"]
         found = scan_at_start(case, snap, form["old"], requirement, late)
-    if late:
-        with materialized(root, case["base_tree"]) as trial:
+    with materialized(root, case["base_tree"]) if late else contextlib.nullcontext(root) as trial:
+        try:
             goal_line, notes = try_run(case, form, trial, timeout)
-    else:
-        goal_line, notes = try_run(case, form, root, timeout)
+            picked, remark = pick_tests(case, form, trial)
+        finally:
+            if not late:
+                case["quiet_tree"] = tree_of(root)  # 試跑自己產生的檔不算改動，退回重填也一樣
 
     if case["form"] is not None:
         case.update(refills=case["refills"] + 1, form_bounced=False, failed=False, remaining="")
-    case.update(form=raw, form_late=late, notes=notes)
-    if not late:
-        case["quiet_tree"] = tree_of(root)  # 試跑自己產生的檔不算改動
+    case.update(form=raw, form_late=late, notes=notes, picked=picked)
 
-    lines = []
-    for run in case["baseline"]:
-        if run["status"] == GREEN:
-            what = "目前全過"
-        elif run["status"] == RED:
-            what = ("本來就紅：" + "、".join(run["failing"])) if run["failing"] else "本來就紅，認不出是哪幾項"
-        elif run["status"] == NONE_FOUND:
-            what = "沒有任何測試"
-        else:
-            what = (run["tail"].strip().splitlines() or ["跑不起來"])[-1].strip()
-        lines.append("{}（{}）".format(run["cmd"], what))
+    lines = ["{}（{}）".format(run["cmd"], as_it_stands(run)) for run in case["baseline"]]
+    if picked:
+        lines.append("收工不跑全套，只跑指定的 {} 支：{}".format(
+            len(picked), "、".join("{}（{}）".format(p["file"], as_it_stands(p)) for p in picked)))
     out = "填單收到。收工時照這張單核對。\n① 舊值：" + ("、".join(found) or NONE)
     if form["skipped"]:
         out += "；不掃：" + "、".join("{}（{}）".format(v, why) for v, why in form["skipped"])
     out += "\n② 原有測試：" + ("；".join(lines) or "沒找到")
+    if remark:
+        out += "\ntest_files 不採用：" + remark
     return out + "\n③ 目標：{}\n④ 驗不了：{}".format(goal_line, quoted_list(form["manual"]) or NONE)
+
+
+def as_it_stands(run):
+    """一次測試開工時的樣子。"""
+    if run["status"] == GREEN:
+        return "目前全過"
+    if run["status"] == RED:
+        return ("本來就紅：" + "、".join(run["failing"])) if run["failing"] else "本來就紅，認不出是哪幾項"
+    if run["status"] == NONE_FOUND:
+        return "沒有任何測試"
+    return (run["tail"].strip().splitlines() or ["跑不起來"])[-1].strip()
 
 
 def scan_at_start(case, snap, olds, requirement, late):
@@ -275,11 +291,78 @@ def try_run(case, form, cwd, timeout):
         else:
             notes.append("目標指令開工試跑：" + why)
             line = "{}（開工試跑{}）".format(goal["cmd"], why)
-    known = [run["cmd"] for run in case["baseline"]]
+    known = {run["cmd"]: i for i, run in enumerate(case["baseline"])}
     for cmd in detect(cwd) or ([form["tests"]] if form["tests"] else []):
-        if cmd not in known:
+        at = known.get(cmd)
+        if at is None:
             case["baseline"].append(run_tests(cmd, cwd, timeout))
+        elif case["baseline"][at].get("limit", timeout) < timeout:  # 上次沒跑完，時限調高了就重跑
+            case["baseline"][at] = run_tests(cmd, cwd, timeout)
     return line, notes
+
+
+def pick_tests(case, form, cwd):
+    """單上的 test_files 要不要採用。回傳 (要跑的檔和它們開工的結果, 沒採用的原因)。
+
+    指令一律用程式自己偵測到的那一個，AI 只能給檔名；單上的 tests 指令不算數。
+    """
+    wanted, timeout = form["test_files"], form["timeout"]
+    cmd = next((c for c in detect(cwd) if is_unittest_discover(c)), None)
+    suite = next((b for b in case["baseline"] if b["cmd"] == cmd), None)
+    if suite is None:
+        return [], "只支援 unittest" if wanted else ""
+    if "limit" not in suite:
+        why = "全套跑不起來，只跑幾支也一樣" if suite["status"] == UNKNOWN else "全套跑得完，不用指定"
+        return [], why if wanted else ""
+    if suite["limit"] < check_form.SLOW_AFTER:
+        if wanted:
+            raise Bad("全套只給了 {} 秒就停掉，不算太慢，不接受 test_files；把 timeout 調到至少 {}。".format(
+                suite["limit"], check_form.SLOW_AFTER))
+        return [], ""
+
+    before = {p["file"]: p for p in case["picked"]}
+    pinned = case["pinned"]
+    if wanted is None:
+        if not pinned:
+            raise NeedTestFiles(
+                '全套超過 {} 秒沒跑完（{}）。單上多加一格 "test_files": ["{}起點就有、跟這次改動相關的 test*.py"]，'
+                '收工只跑這幾支；沒有相關的就填 "test_files": "無"。'.format(suite["limit"], cmd, start_folder(cmd)))
+        wanted = pinned  # 重填沒寫就沿用之前指定的
+    names = list(dict.fromkeys(re.sub(r"^(\./)+", "", name) for name in wanted))
+    dropped = [name for name in pinned if name not in names]
+    if dropped:
+        raise Bad("test_files 指定過的檔只能加、不能拿掉：{}".format("、".join(dropped)))
+    files = tree_files(case["repo"], case["base_tree"])
+    over = Bad("test_files 合計超過 {} 秒跑不完，少選幾支（指定過的拿不掉，就把 timeout 調高）。".format(timeout))
+    total = sum(before[name]["seconds"] for name in names if name in before)
+    picked, bad = [], []
+    for name in names:
+        if name in before:
+            picked.append(before[name])
+            continue
+        why = unfit(name, files, cmd)
+        if not why:
+            if total >= timeout:
+                raise over
+            begun = time.monotonic()
+            run = run_tests(one_file(cmd, name), cwd, timeout - total)
+            seconds = time.monotonic() - begun
+            if "limit" in run:
+                raise over
+            load_failed = run["failing"] and all("_FailedTest" in test for test in run["failing"])
+            if run.get("tested") is not True or load_failed:
+                why = "沒有真的測到東西（0 項、全部跳過，或載入、準備階段就失敗），換一支。"
+        if why:
+            bad.append("test_files 的 {}：{}".format(name, why))
+            continue
+        total += seconds
+        picked.append(dict(run, file=name, seconds=round(seconds, 3)))
+    if total > timeout:
+        raise over  # 合計太慢的那張單整張不算，AI 才能少選幾支
+    case["pinned"] = [p["file"] for p in picked]  # 退回的單也一樣：合格的算指定過，不合格的不算
+    if bad:
+        raise Bad(bad[0])
+    return picked, ""
 
 
 # ---- ignore、give-up、log ----

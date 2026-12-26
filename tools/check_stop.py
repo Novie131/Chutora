@@ -2,11 +2,13 @@
 
 stop() 回傳 (種類, 文字)：silent 什麼都不說、message 顯示給使用者、bounce 退回給 AI。
 """
+import os
 import shlex
+import time
 
-from check_form import form_usage, parse
-from check_run import (NONE_FOUND, UNKNOWN, Bad, Snapshot, changed_files, detect, head, is_test_file, judge,
-                       line_key, run_goal, run_tests, scan, tree_of)
+from check_form import MAX_TIMEOUT, form_usage, parse
+from check_run import (GREEN, NONE_FOUND, UNKNOWN, Bad, Snapshot, changed_files, detect, head, is_test_file,
+                       is_unittest_discover, judge, line_key, run_goal, run_tests, scan, tree_of)
 
 SILENT = ("silent", "")
 BUSY = ("subagent", "workflow", "teammate", "agent")
@@ -178,6 +180,7 @@ def run_checks(case, form, snap):
     tests = check_tests(case, form, failures, unknowns)
     goal = check_goal(case, form, failures, unknowns)
     old, partial = check_olds(case, form, snap, failures, unknowns)
+    partial = partial or bool(case["picked"])  # 只跑了幾支，最多到「範圍未完整確認」
     manual = "".join("\n   - " + m for m in form["manual"]) or "無"
     touched = [f for f in changed_files(case["repo"], case["base_tree"], snap.tree) if is_test_file(f)]
     report = ["① 舊值：" + old, "② 原有測試：" + tests, "③ 目標：" + goal, "④ 驗不了（請自己看）：" + manual,
@@ -192,37 +195,72 @@ def run_checks(case, form, snap):
 
 
 def check_tests(case, form, failures, unknowns):
-    root = case["repo"]
+    root, picked = case["repo"], case["picked"]
     commands = [b["cmd"] for b in case["baseline"]]
     current = detect(root) or ([form["tests"]] if form["tests"] else [])
     commands += [c for c in current if c not in commands]
-    if not commands:
-        return "沒找到測試指令"
     lines = []
+    if picked:
+        commands = [c for c in commands if not is_unittest_discover(c)]  # 全套跑不完，改跑指定的檔
+        lines.append("只跑指定的 {} 支（{}），全套沒確認".format(len(picked), "、".join(p["file"] for p in picked)))
     for cmd in commands:
         before = next((b for b in case["baseline"] if b["cmd"] == cmd), None)
         after = run_tests(cmd, root, form["timeout"])
-        already = before["failing"] if before else []
-        preexisting = "，開工前就紅的 {} 項不算：{}".format(len(already), "、".join(already)) if already else ""
-        verdict, names = judge(before, after)
-        if verdict == "pass":
-            lines.append("通過（{}{}）".format(cmd, preexisting))
-        elif verdict == "fail":
-            what = "、".join(names) or cmd
-            failures.append(("測試弄壞：" + what, "{}\n{}".format(cmd, after["tail"])))
-            lines.append("沒過，{}（{}{}）".format(what, cmd, preexisting))
-        elif verdict == "unknown":
-            if after["status"] == UNKNOWN:
-                why = (after["tail"].strip().splitlines() or ["跑不起來"])[-1].strip()
-            elif after["status"] == NONE_FOUND:
-                why = "測試不見了"
-            else:
-                why = "開工前就是紅的，分不出是不是這次弄壞的"
-            unknowns.append("{}：{}".format(cmd, why))
-            lines.append("無法確認（{}：{}）".format(cmd, why))
-        else:
-            lines.append("沒有任何測試（{}）".format(cmd))
-    return "；".join(lines)
+        if "limit" in after:
+            after["tail"] = "全套" + after["tail"]
+        lines.append(verdict_line(before, after, failures, unknowns))
+    if picked:
+        limit = budget(form["timeout"])
+        deadline = time.monotonic() + limit
+        for before in picked:
+            after = run_picked(root, before, limit, deadline)
+            lines.append(verdict_line(before, after, failures, unknowns))
+    return "；".join(lines) or "沒找到測試指令"
+
+
+def budget(timeout):
+    """指定的檔收工時的合計時限：放寬到兩倍，免得機器忙一點就變「無法確認」。"""
+    return min(timeout * 2, MAX_TIMEOUT)
+
+
+def run_picked(root, before, limit, deadline):
+    """收工時跑一支指定的檔，回傳的格式跟 run_tests 一樣。"""
+    def unknown(why):
+        return {"cmd": before["cmd"], "status": UNKNOWN, "failing": [], "tail": why}
+
+    if not os.path.isfile(os.path.join(root, before["file"])):
+        return unknown(before["file"] + " 不見了")
+    left = deadline - time.monotonic()
+    after = run_tests(before["cmd"], root, left) if left > 0 else None
+    if after is None or "limit" in after:
+        return unknown("指定的檔合計超過 {} 秒沒跑完".format(limit))
+    if after["status"] == GREEN and after.get("tested") is not True:
+        return unknown("看不出有沒有測到東西")
+    return after
+
+
+def verdict_line(before, after, failures, unknowns):
+    """一個測試指令在第②格的寫法；弄壞的、判不出來的順便記下來。"""
+    cmd = after["cmd"]
+    already = before["failing"] if before else []
+    preexisting = "，開工前就紅的 {} 項不算：{}".format(len(already), "、".join(already)) if already else ""
+    verdict, names = judge(before, after)
+    if verdict == "pass":
+        return "通過（{}{}）".format(cmd, preexisting)
+    if verdict == "fail":
+        what = "、".join(names) or cmd
+        failures.append(("測試弄壞：" + what, "{}\n{}".format(cmd, after["tail"])))
+        return "沒過，{}（{}{}）".format(what, cmd, preexisting)
+    if verdict == "none":
+        return "沒有任何測試（{}）".format(cmd)
+    if after["status"] == UNKNOWN:
+        why = (after["tail"].strip().splitlines() or ["跑不起來"])[-1].strip()
+    elif after["status"] == NONE_FOUND:
+        why = "測試不見了"
+    else:
+        why = "開工前就是紅的，分不出是不是這次弄壞的"
+    unknowns.append("{}：{}".format(cmd, why))
+    return "無法確認（{}：{}）".format(cmd, why)
 
 
 def check_goal(case, form, failures, unknowns):

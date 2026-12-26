@@ -3,6 +3,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import string
@@ -252,19 +253,43 @@ def highlights(out, err):
     return "\n".join(kept).rstrip()
 
 
+# unittest 的摘要寫在 stderr；3.14 起可能帶顏色碼
+COLOR = re.compile(r"\x1b\[[0-9;]*m")
+RAN = re.compile(r"^Ran (\d+) tests? in ", re.M)
+SKIPPED = re.compile(r"^(?:OK|FAILED) \(.*?\bskipped=(\d+)", re.M)
+EXECUTED = re.compile(r"^[.sFExu]*[.Fxu][.sFExu]*$| \.\.\. (?:ok|FAIL|expected failure|unexpected success)$", re.M)
+
+
+def unittest_tested(err):
+    """unittest 有沒有至少一項真的跑到；看不到摘要回 None。
+
+    3.9 一項都沒有時照樣回 OK、結束代碼 0，全部跳過則每一版都是 0，只能看輸出。
+    跳過數可能不小於總數（在 setUpClass 整類跳過的不算進總數），這時改看進度列有沒有跑過的記號。
+    """
+    err = COLOR.sub("", err)
+    ran = RAN.findall(err)
+    if not ran:
+        return None
+    total, skipped = int(ran[-1]), SKIPPED.findall(err)
+    if not total:
+        return False
+    return not skipped or int(skipped[-1]) < total or bool(EXECUTED.search(err))
+
+
 def run_tests(cmd, cwd, timeout):
-    """跑一次測試指令，回傳 {cmd, status, failing, tail}。"""
-    def result(status, failing=(), tail=""):
-        return {"cmd": cmd, "status": status, "failing": list(failing), "tail": tail}
+    """跑一次測試指令，回傳 {cmd, status, failing, tail}。超過時限多一欄 limit，跑完的多一欄 tested。"""
+    def result(status, failing=(), tail="", **extra):
+        return dict({"cmd": cmd, "status": status, "failing": list(failing), "tail": tail}, **extra)
 
     try:
         code, out, err, timed_out = run_shell(cmd, cwd, timeout, ci=True)
     except OSError as e:
         return result(UNKNOWN, tail="跑不起來：{}".format(e))
     if timed_out:
-        return result(UNKNOWN, tail="超過 {} 秒沒跑完".format(timeout))
+        return result(UNKNOWN, tail="超過 {} 秒沒跑完".format(timeout), limit=timeout)
+    tested = unittest_tested(err) if "unittest" in cmd else None
     if code == 0:
-        return result(GREEN)
+        return result(NONE_FOUND if tested is False else GREEN, tested=tested)
     tail = highlights(out, err)
     if code == 5 and ("pytest" in cmd or "unittest" in cmd):
         return result(NONE_FOUND, tail=tail)
@@ -277,7 +302,61 @@ def run_tests(cmd, cwd, timeout):
                 name = match.group(1).strip()
                 if name not in failing:
                     failing.append(name)
-    return result(RED, failing, tail)
+    return result(RED, failing, tail, tested=tested)
+
+
+# ---- 全套跑不完時只跑指定的檔（只支援 unittest） ----
+
+def is_unittest_discover(cmd):
+    return cmd.startswith("python3 -m unittest discover")
+
+
+def start_folder(cmd):
+    """偵測到的 unittest 指令從哪個資料夾找起；"" 是專案最上層。"""
+    match = re.search(r" -s (\S+)", cmd)
+    return match.group(1) + "/" if match else ""
+
+
+def one_file(cmd, name):
+    """同一個指令只跑這一支檔。"""
+    return "{} -p {}".format(cmd, shlex.quote(name.rsplit("/", 1)[-1]))
+
+
+def tree_files(root, tree):
+    return set(text(git(root, "ls-tree", "-r", "--name-only", "-z", tree)).split("\0")) - {""}
+
+
+def unfit(name, files, cmd):
+    """指定的檔能不能拿來跑，不能就回傳原因。files 是起點的全部檔案，cmd 是偵測到的 unittest 指令。"""
+    if not re.fullmatch(r"[\w./-]+", name):
+        return "檔名只能有文字、數字、底線、減號、點和 /"
+    parts = name.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return "要寫專案裡的相對路徑"
+    if not re.fullmatch(r"test\w*\.py", parts[-1]):
+        return "不是 unittest 會收的測試檔（檔名要是 test*.py）"
+    if name not in files:
+        return "起點沒有這個檔。這次才新寫的測試不收，要驗它改放進 goal"
+    start = start_folder(cmd)
+    if not name.startswith(start):
+        return "不在偵測到的測試資料夾 {} 裡".format(start)
+
+    def closed(path):
+        """discover 只走進有 __init__.py 的子資料夾；回傳路上第一個走不進去的。"""
+        folders = path.split("/")[:-1]
+        for depth in range(start.count("/") + 1, len(folders) + 1):
+            folder = "/".join(folders[:depth])
+            if folder + "/__init__.py" not in files:
+                return folder
+        return None
+
+    if closed(name):
+        return "資料夾 {} 沒有 __init__.py，unittest 走不進去".format(closed(name))
+    twins = sorted(f for f in files if f != name and f.startswith(start)
+                   and f.rsplit("/", 1)[-1] == parts[-1] and not closed(f))
+    if twins:
+        return "有同名的檔（{}），只靠檔名分不出來，換一支".format("、".join(twins))
+    return None
 
 
 def judge(before, after):

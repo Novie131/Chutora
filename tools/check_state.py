@@ -20,6 +20,8 @@ NEW_CASE = {
     "id": 0, "repo": "", "base_tree": "", "base_head": "", "quiet_tree": "",
     "prompts": [], "form": None, "form_late": False, "form_bounced": False, "failed": False, "attempt": 0,
     "last_tree": "", "remaining": "", "baseline": [], "ignored": [], "hits": [], "notes": [],
+    "picked": [],  # 全套跑不完時指定只跑的檔，各帶開工時跑的結果
+    "pinned": [],  # 指定過的檔名（含退回單裡合格的），重填只能加
     "missing_old_rejected": 0, "form_rejected": 0, "refills": 0,
     "bounced": False, "check_bounced": False, "bounced_on_run": False, "fixed_after_bounce": None,
 }
@@ -152,6 +154,7 @@ class Store:
                "had_form": case["form"] is not None, "changed_code": changed_code, "result": result}
         out.update((k, case[k]) for k in keys)
         out["late_form"] = out.pop("form_late")
+        out["only_tests"] = [p["file"] for p in case["picked"]]
         return json.loads(json.dumps(out))
 
     def write_record(self, record):
