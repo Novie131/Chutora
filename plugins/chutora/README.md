@@ -77,7 +77,7 @@ cp skills/route-setup/templates/Explore.md ~/.claude/agents/Explore.md   # 或 b
 
 需求模糊、要做架構取捨或卡關很久時,用 `/model opus` 切過去,做完切回。
 
-作者 2026-11 用合成專案實測（每組 2 次，每次都是同一個對話連續多輪）：方向明確的 5 輪任務，Sonnet 主對話比 Opus 便宜 53%；含誤導假設、新舊規格衝突、相容性陷阱的 4 輪任務，便宜 63%、快約 2 倍。兩邊都通過全部驗收（包括事先藏起來的測試），也都主動指出使用者的錯誤假設。長時間除錯和大型架構設計沒測過，Opus 如果有優勢，最可能在那裡。
+作者 2026-11 用合成專案實測（每組 2 次，每次都是同一個對話連續多輪）：方向明確的 5 輪任務，Sonnet 主對話比 Opus 便宜 53%；含誤導假設、新舊規格衝突、相容性陷阱的 4 輪任務，便宜 63%、快約 2 倍。4 輪任務兩邊都通過全部驗收（包括事先藏起來的測試），也都主動指出使用者的錯誤假設；5 輪任務兩邊測試都全過、交出的答案完全相同，但其中兩題的書面答案和當時的標準答案不符（兩個模型都一樣），標準答案檔已遺失，無法判斷是哪一邊錯。長時間除錯和大型架構設計沒測過，Opus 如果有優勢，最可能在那裡。
 
 **替代選項:`opusplan`。** 規劃模式(Shift+Tab)用 Opus、離開後自動切 Sonnet,等於把「難題切 Opus」綁在規劃模式上。作者 2026-11 用同一份難任務實測(每題先規劃再執行,每組 2 次):平均 $0.687,比 Opus 從頭做到尾($0.575)還貴 19%,是 Sonnet 自己做($0.215)的 3 倍,驗收一樣全過。原因是換模型後提示快取不共用,Sonnet 接手時要重寫快取、重讀檔案。不建議。
 
@@ -240,7 +240,7 @@ Opus 掛著一段長對話是最安靜的漏斗——整段歷史每輪重送一
 所以這一項不只靠自覺:
 
 - **UserPromptSubmit hook(預設開啟)**:設 `CHUTORA_CONTEXT_REMIND=0` 或在 `~/.claude/chutora/remind` 寫 `off` 才關閉;在 context 超過 10 萬 token 時提醒一次,之後每多 4 萬再提醒(門檻可用環境變數 `CONTEXT_REMIND_TOKENS` 調整)
-- **PreCompact／SessionEnd hook**:純腳本(不用 AI)寫 `handoff-auto.md`(時間、分支與最近 3 commit、最近 5 則提示、碰過的檔案、最新待辦),不動 `handoff.md`;SessionStart 只帶一行指標
+- **PreCompact／SessionEnd hook**:純腳本(不用 AI)寫 `handoff-auto.md`(時間、分支與最近 3 commit、最近 5 則提示、糾正過的話、試過但失敗的做法、碰過的檔案、最新待辦),不動 `handoff.md`;SessionStart 只帶一行指標
 - 你說「交接一下」(或提醒開啟時被提醒)時,Claude 會用 **handoff skill** 把現況寫進 `handoff.md`(目前任務 / 已完成 / 下一步 / 未決問題)。有設 `autoCompactWindow`(見下)時只會告訴你「約 N k 會自動壓縮、壓縮後自動帶回交接筆記,不需手動處理」;沒設才給可複製的指令(告一段落 `/clear`、做到一半 `/compact 保留…`、後半段是除錯雜訊就 `/rewind` 局部摘要)
 - 每次壓縮、`/clear`、新 session 開始時 **SessionStart hook** 自動帶入 handoff.md:專案有 `claude-memory/` 就用它,否則用 transcript 旁 auto memory 目錄的 `handoff.md`(Claude Code 只會自動帶入 auto memory 的 MEMORY.md 索引,不會帶 handoff.md)。話題告一段落時,換新對話或 `/clear` 仍然更省
 

@@ -13,15 +13,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 OK, WARN, BAD = "✅", "⚠️", "❌"
-
-try:
-    from compact import lang as _lang
-except Exception:  # pragma: no cover
-    _lang = lambda: "en"  # noqa: E731
-
-
-def conf_dir():
-    return os.path.join(os.path.expanduser("~"), ".claude", "chutora")
+from core.lang import lang as _lang  # noqa: E402
+from core.paths import conf_dir  # noqa: E402
 
 
 def plugin_version():
@@ -54,10 +47,11 @@ def guard_decision(cmd):
 
 
 def trim_lines(n=150):
-    """150 行假 npm warn 輸出餵給 trim.shrink；回傳 (前行數, 後行數)。"""
+    """150 行假 npm warn 輸出餵給 core.slim.shrink；回傳 (前行數, 後行數)。"""
     import trim
+    from core.slim import classify, shrink
     text = "\n".join(f"npm warn deprecated pkg-{i}@1.0.{i}: this package is no longer supported" for i in range(n))
-    r = trim.shrink(text, trim.classify("npm install"), trim.mode())
+    r = shrink(text, classify("npm install"), trim.mode())
     return n, (len((r[0]).splitlines()) if r else n)
 
 

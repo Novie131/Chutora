@@ -203,11 +203,16 @@ record_overhead() {
 }
 
 # plugin 安裝且使用者已用 route-setup 把狀態列檔案放到固定位置時，跟著 plugin 升級同步
-# （內容不同才複製；目的地是符號連結就不動）
+# （內容不同才複製；目的地是符號連結就不動。statusline.py 本身是符號連結代表使用者自己管理，core/ 也不放）
 if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -d "$HOME/.claude/chutora/statusline" ]; then
-  for f in statusline.py compact.py deck.py usage.py; do
+  sl="$HOME/.claude/chutora/statusline"
+  core=""
+  if [ ! -L "$sl/statusline.py" ] && [ ! -L "$sl/core" ] && mkdir -p "$sl/core" 2>/dev/null; then
+    core="core/__init__.py core/paths.py core/lang.py"
+  fi
+  for f in $core compact.py deck.py usage.py statusline.py; do  # statusline.py 最後換，它用得到的檔案先到位
     src="$CLAUDE_PLUGIN_ROOT/hooks/$f"
-    dst="$HOME/.claude/chutora/statusline/$f"
+    dst="$sl/$f"
     if [ -f "$src" ] && [ ! -L "$dst" ] && ! cmp -s "$src" "$dst" 2>/dev/null; then
       cp "$src" "$dst" 2>/dev/null
     fi

@@ -2,6 +2,9 @@
 from datetime import datetime, timezone
 import json
 import os
+
+# 效果實驗（ab.py）預設會把一半的動作分到對照組；這裡測的是機制本身，固定關掉。分組另外在 test_ab.py 測
+os.environ["CHUTORA_AB"] = "0"
 import re
 import subprocess
 import sys
@@ -177,6 +180,55 @@ class UsageFileTest(Base):
         self.assertIsNone(self.usage.limits_from_stdin(None))
 
 
+class LimitLogTest(Base):
+    @property
+    def lpath(self):
+        return self.home / ".claude" / "chutora" / "usage-log.jsonl"
+
+    def recs(self):
+        return [json.loads(x) for x in self.lpath.read_text().splitlines()] if self.lpath.exists() else []
+
+    def L(self, ts, five, week=None, r5=1000, r7=9000):
+        d = {"source": "claude-cli", "updated_at": ts, "five_hour": {"pct": five, "resets_at": r5}}
+        if week is not None:
+            d["seven_day"] = {"pct": week, "resets_at": r7}
+        return d
+
+    def test_appends_only_on_change(self):
+        log = self.usage.log_limits
+        self.assertTrue(log(self.L(1, 10, 5), "claude-sonnet-5-5", "s1"))
+        self.assertFalse(log(self.L(2, 10, 5), "claude-sonnet-5-5", "s1"))  # 沒變
+        self.assertTrue(log(self.L(3, 12, 5), "claude-opus-5-5", "s2"))
+        self.assertTrue(log(self.L(4, 0, 6, r5=2000), "claude-sonnet-5-5", "s1"))  # 重置窗換了
+        r = self.recs()
+        self.assertEqual([(x["ts"], x["model"], x["session_id"], x["five_hour"]["pct"]) for x in r],
+                         [(1, "claude-sonnet-5-5", "s1", 10), (3, "claude-opus-5-5", "s2", 12), (4, "claude-sonnet-5-5", "s1", 0)])
+        self.assertEqual(r[0]["seven_day"], {"pct": 5, "resets_at": 9000})
+        self.assertNotIn("source", r[0])
+
+    def test_stale_lower_reading_dropped(self):
+        log = self.usage.log_limits
+        log(self.L(1, 30, 5))
+        self.assertFalse(log(self.L(2, 20, 6)))  # 同窗 5h 變小：閒置 session 的舊值，整筆丟
+        self.assertTrue(log(self.L(3, 31, 5)))
+        self.assertEqual(len(self.recs()), 2)
+
+    def test_bad_input_and_rotation(self):
+        log = self.usage.log_limits
+        self.assertFalse(log(None))
+        self.assertFalse(log({"updated_at": 1}))
+        self.assertFalse(self.lpath.exists())
+        self.lpath.write_text("x" * 10 + "\n{broken\n")
+        self.assertTrue(log(self.L(1, 10)))  # 壞的最後一行當沒紀錄
+        old, self.usage.LOG_MAX_BYTES = self.usage.LOG_MAX_BYTES, 10
+        try:
+            self.assertTrue(log(self.L(2, 11)))
+        finally:
+            self.usage.LOG_MAX_BYTES = old
+        self.assertTrue((self.lpath.parent / "usage-log.1.jsonl").exists())
+        self.assertEqual([x["five_hour"]["pct"] for x in self.recs()], [11])
+
+
 class OverheadTest(Base):
     def test_est_tokens(self):
         e = self.usage.est_tokens
@@ -212,7 +264,9 @@ class OverheadTest(Base):
         (od / "s1").write_text("0 0\n")
         copy = self.tmp / "sl"
         copy.mkdir()
-        (copy / "usage.py").write_text((HOOKS / "usage.py").read_text())
+        for f in ("usage.py", "core/__init__.py", "core/paths.py"):  # session-start.sh 同步時會一起放
+            (copy / f).parent.mkdir(exist_ok=True)
+            (copy / f).write_text((HOOKS / f).read_text())
         env = self.env()
         env.pop("CLAUDE_PLUGIN_ROOT")
         r = subprocess.run([sys.executable, "-c", "import usage; print(usage.overhead_tokens('s1'))"],
@@ -265,6 +319,17 @@ class StatuslineUsageTest(Base):
             seg = re.search(r"(\033\[[0-9;]*m)?5h %d%%" % pct, raw)
             self.assertTrue(seg, raw)
             self.assertEqual(seg.group(1) or "", color, pct)
+
+    def test_statusline_logs_limits_once(self):
+        p = self.payload()
+        p["model"]["id"] = "claude-opus-5-5"
+        self.sl(p)
+        self.sl(p)
+        lp = self.home / ".claude" / "chutora" / "usage-log.jsonl"
+        r = [json.loads(x) for x in lp.read_text().splitlines()]
+        self.assertEqual(len(r), 1)
+        self.assertEqual((r[0]["model"], r[0]["session_id"], r[0]["five_hour"]["pct"], r[0]["seven_day"]["pct"]),
+                         ("claude-opus-5-5", "s1", 42, 18))
 
     def cache_payload(self, ago, ctx=74000):
         tp = self.tmp / "c.jsonl"

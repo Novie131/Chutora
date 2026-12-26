@@ -1,6 +1,9 @@
 """駕駛艙穩定版：deck.py 白話翻譯、activity.py 紀錄、statusline.py 工作中／閒置顯示、本次 token 統計。"""
 import json
 import os
+
+# 效果實驗（ab.py）預設會把一半的動作分到對照組；這裡測的是機制本身，固定關掉。分組另外在 test_ab.py 測
+os.environ["CHUTORA_AB"] = "0"
 import subprocess
 import sys
 import tempfile
@@ -165,6 +168,18 @@ class StatuslineDeckTest(Base):
         r = subprocess.run([sys.executable, str(HOOKS / "statusline.py")], input=json.dumps(self.payload(50000)),
                            capture_output=True, text=True, env=e, timeout=30)
         self.assertEqual(ANSI.sub("", r.stdout).rstrip("\n"), "Opus │ ctx 50k │ 提醒 100k")
+
+    def test_opus_hint_when_small_ctx(self):
+        self.assertEqual(self.sl(self.payload(10000)), "Opus·日常可切 Sonnet │ ctx 10k")
+        self.assertEqual(self.sl(self.payload(10000), CHUTORA_LANG="en"), "Opus·Sonnet is cheaper │ ctx 10k")
+        self.assertEqual(self.sl(self.payload(30000)), "Opus │ ctx 30k")  # 門檻以上不提示
+        self.assertEqual(self.sl(self.payload(10000), CHUTORA_OPUS_HINT="0"), "Opus │ ctx 10k")
+        sonnet = self.payload(10000, model={"display_name": "Sonnet"})
+        self.assertEqual(self.sl(sonnet), "Sonnet │ ctx 10k")
+
+    def test_opus_hint_kept_on_narrow_width(self):
+        out = self.sl(self.payload(10000), CHUTORA_STATUS_WIDTH="30")
+        self.assertIn("Opus", out)
 
     def test_running_subagent(self):
         self.hook({"hook_event_name": "SubagentStart", "session_id": "s1", "agent_id": "a1", "agent_type": "worker"})

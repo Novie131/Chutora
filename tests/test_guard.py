@@ -1,6 +1,9 @@
 """危險守門 hook（plugins/chutora/hooks/guard.py）的測試。一律用暫存 HOME 與暫存專案。"""
 import json
 import os
+
+# 效果實驗（ab.py）預設會把一半的動作分到對照組；這裡測的是機制本身，固定關掉。分組另外在 test_ab.py 測
+os.environ["CHUTORA_AB"] = "0"
 import subprocess
 import sys
 import tempfile
@@ -160,6 +163,23 @@ class GuardTest(unittest.TestCase):
                 self.assertEqual(out["hookEventName"], "PreToolUse")
                 self.assertEqual(out["permissionDecision"], decision)
                 self.assertIn(f"[{rule}]", out["permissionDecisionReason"])
+
+    def test_slim_wrapper_is_seen_through(self):
+        """包在 tools/slim.py 裡的指令，跟直接執行一樣守。"""
+        for cmd, rule in [
+            ("python3 tools/slim.py -- rm -rf ~", "rm-catastrophe"),
+            ("python3 /x/chutora/tools/slim.py --mode economy git push --force origin feat/x", "force-push"),
+            ("/x/chutora/tools/slim.py 'cd web && git push --force origin feat/x'", "force-push"),
+            ("python3 tools/slim.py --mode=quality 'npm test; rm -rf ~'", "rm-catastrophe"),
+        ]:
+            with self.subTest(cmd=cmd):
+                out = self.bash(cmd)
+                self.assertIsNotNone(out, cmd)
+                self.assertIn(f"[{rule}]", out["permissionDecisionReason"])
+        for cmd in ("python3 tools/slim.py npm test", "python3 tools/slim.py 'cd web && npm install'",
+                    "npm test 2>&1 | python3 tools/slim.py", "python3 tools/slim.py --help", "python3 tools/slim.py"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.bash(cmd))
 
     def test_push_without_refspec_uses_current_branch(self):
         self.assertIsNone(self.bash("git push"))

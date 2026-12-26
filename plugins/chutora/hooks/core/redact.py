@@ -1,4 +1,4 @@
-"""遮罩常見金鑰與密碼格式（observe.py、changes.py、guard.py 共用）。寧可多遮，不存原值。"""
+"""遮罩常見金鑰與密碼格式。寧可多遮，不存原值。"""
 import re
 
 MASK = "[REDACTED]"

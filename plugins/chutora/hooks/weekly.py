@@ -37,7 +37,7 @@ def lang():
         return v
     sys.path.insert(0, HERE)
     try:
-        from compact import lang as _lang
+        from core.lang import lang as _lang
         return _lang()
     except Exception:
         return "en"

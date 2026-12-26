@@ -1,6 +1,9 @@
 """自動交接快照（snapshot.py）與 SessionStart 的一行指標。一律用暫存 HOME 與暫存 git repo。"""
 import json
 import os
+
+# 效果實驗（ab.py）預設會把一半的動作分到對照組；這裡測的是機制本身，固定關掉。分組另外在 test_ab.py 測
+os.environ["CHUTORA_AB"] = "0"
 import subprocess
 import sys
 import tempfile
@@ -119,6 +122,33 @@ class SnapshotTest(Base):
         self.addCleanup(os.chmod, self.proj / "claude-memory", 0o700)
         r = self.run_snap({"transcript_path": str(self.transcript())})
         self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+    def test_failed_attempts_and_corrections_recorded(self):
+        """「試過但失敗」與「使用者糾正過」要留在快照，不被最近 5 則提示擠掉；重複的失敗只留一筆。"""
+        (self.proj / "claude-memory").mkdir()
+
+        def use(i, name, **inp):
+            return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": i, "name": name, "input": inp}]}}
+
+        def res(i, text, err=True):
+            return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": i,
+                                                              "is_error": err, "content": text}]}}
+        rows = [{"type": "user", "message": {"content": "先跑測試"}},
+                use("a", "Bash", command="pytest -q"), res("a", "Traceback...\nModuleNotFoundError: No module named pytest"),
+                use("b", "Bash", command="pytest -q"), res("b", "Traceback...\nModuleNotFoundError: No module named pytest"),
+                use("c", "Bash", command="ls"), res("c", "ok", err=False),
+                {"type": "user", "message": {"content": "你搞錯了，不是這個檔案"}}]
+        rows += [{"type": "user", "message": {"content": f"後續問題{i}"}} for i in range(6)]
+        r = self.run_snap({"transcript_path": str(self.transcript(rows)), "cwd": str(self.proj)})
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+        t = (self.proj / "claude-memory" / "handoff-auto.md").read_text()
+        fails = t.split("## 試過但失敗")[1].split("##")[0]
+        self.assertEqual(fails.count("pytest -q"), 1)
+        self.assertIn("ModuleNotFoundError", fails)
+        self.assertNotIn("ls", fails)  # 成功的不算
+        corr = t.split("## 使用者糾正過")[1].split("##")[0]
+        self.assertIn("你搞錯了", corr)
+        self.assertNotIn("你搞錯了", t.split("## 最近的使用者提示")[1].split("##")[0])  # 已被擠出最近 5 則，但糾正區仍留著
 
     def test_english_labels(self):
         self.run_snap({"transcript_path": str(self.transcript())}, CHUTORA_LANG="en")

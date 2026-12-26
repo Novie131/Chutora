@@ -1,6 +1,9 @@
 """中英雙語：語言判斷優先順序，以及各 hook 的英文／中文訊息。"""
 import json
 import os
+
+# 效果實驗（ab.py）預設會把一半的動作分到對照組；這裡測的是機制本身，固定關掉。分組另外在 test_ab.py 測
+os.environ["CHUTORA_AB"] = "0"
 import subprocess
 import sys
 import tempfile
@@ -30,7 +33,7 @@ class LangBase(unittest.TestCase):
         return env
 
     def lang(self, **kw):
-        code = f"import sys; sys.path.insert(0, {str(HOOKS)!r}); from compact import lang; print(lang())"
+        code = f"import sys; sys.path.insert(0, {str(HOOKS)!r}); from core.lang import lang; print(lang())"
         return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                               env=self.env(**kw), timeout=30).stdout.strip()
 
@@ -58,7 +61,7 @@ class LangPickTest(LangBase):
 
 class DetectLangTest(LangBase):
     def note(self, text, **kw):
-        code = (f"import sys; sys.path.insert(0, {str(HOOKS)!r}); from compact import note_prompt_lang, lang; "
+        code = (f"import sys; sys.path.insert(0, {str(HOOKS)!r}); from core.lang import note_prompt_lang, lang; "
                 f"note_prompt_lang({text!r}); print(lang())")
         return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                               env=self.env(**kw), timeout=30).stdout.strip()

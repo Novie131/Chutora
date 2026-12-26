@@ -1,6 +1,9 @@
 """噪音輸出瘦身 hook（plugins/chutora/hooks/trim.py）的測試。一律用暫存 HOME。"""
 import json
 import os
+
+# 效果實驗（ab.py）預設會把一半的動作分到對照組；這裡測的是機制本身，固定關掉。分組另外在 test_ab.py 測
+os.environ["CHUTORA_AB"] = "0"
 import subprocess
 import sys
 import tempfile
@@ -43,6 +46,27 @@ def cargo_log(n=300):
     lines = [f"   Compiling crate{i} v0.{i}.0" for i in range(n)]
     lines += ["warning: unused variable: `x`", "  --> src/main.rs:10:9", "   |",
               "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 41.20s"]
+    return "\n".join(lines)
+
+
+WORDS = "user order cart login token cache parse merge route batch query index".split()
+
+
+def name(i):
+    """各不相同的名稱：只有數字不同的行會被當成重複行收斂，量不出逐項輸出有沒有瘦到。"""
+    return f"{WORDS[i % 12]}_{WORDS[i // 12 % 12]}_{WORDS[i // 144 % 12]}"
+
+
+def maven_log(n=150):
+    lines = ["[INFO] Scanning for projects...", "[INFO] ", "[INFO] --- maven-surefire-plugin:3.2.5:test (default-test) @ app ---"]
+    for i in range(n):
+        lines += [f"[INFO] Running com.acme.{name(i)}Test",
+                  f"[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.0{i % 9 + 1} s -- in com.acme.{name(i)}Test"]
+        if i == n // 2:
+            lines += ["[WARNING] Tests run: 2, Failures: 0, Errors: 0, Skipped: 1, Time elapsed: 0.01 s -- in com.acme.SkippyTest",
+                      "[ERROR] Tests run: 4, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.02 s <<< FAILURE! -- in com.acme.BrokenTest"]
+    lines += [f"[INFO] Copying {name(i)}.jar to target/lib" for i in range(100)]
+    lines += ["[INFO] Tests run: 456, Failures: 1, Errors: 0, Skipped: 1", "[INFO] BUILD SUCCESS"]
     return "\n".join(lines)
 
 
@@ -138,6 +162,53 @@ class TrimTest(unittest.TestCase):
         self.assertIn("--> src/main.rs:10:9", new["stderr"])
         self.assertIn("Finished `dev` profile", new["stderr"])
 
+    def test_itemized_passes_trimmed(self):
+        # 實測：413 項的 unittest -v 有 4.2 萬字元，每行結尾的 ok 都被當成摘要保留，一行都沒省
+        formats = {
+            "python3 -m unittest -v": "test_%s (tests.test_a.ATest.test_%s) ... ok",
+            "pytest -v": "tests/test_a.py::ATest::test_%s[%s] PASSED",
+            "cargo test": "test mod_a::%s::%s ... ok",
+            "make deno-test": "%s handles %s ... ok (5ms)",
+            "./gradlew test": "ATest > %s > handles_%s() PASSED",
+            "swift test": "Test Case '-[AppTests.%s test_%s]' passed (0.001 seconds).",
+            "dotnet test": "  Passed Acme.%s.Handles_%s [2 ms]",
+            "make test": "[       OK ] %s.handles_%s (0 ms)",
+            "make check": " 7/300 Test  #7: %s_%s ..........   Passed    0.01 sec",
+            "npm test": "ok 7 - %s handles %s",
+        }
+        for cmd, fmt in formats.items():
+            with self.subTest(cmd):
+                lines = [fmt % (name(i), name(i)) for i in range(300)]
+                lines[150:150] = ["test_net (tests.test_a.ATest.test_net) ... skipped 'no network'",
+                                  "test_pay (tests.test_a.ATest.test_pay) ... FAIL",
+                                  "ok 8 - reads the socket # SKIP no network",
+                                  "ok  \tacme.dev/pkg\t0.312s"]
+                lines[200:200] = ["test result: ok. 120 passed; 0 failed", "Ran 120 tests in 1.2s", "OK",
+                                  "All checks: PASSED", "[  PASSED  ] 120 tests."]
+                log = "\n".join(lines)
+                new = self.new_output(self.run_hook(cmd, log))["stdout"]
+                self.assertLess(len(new), len(log) // 2)
+                for must in lines[150:154] + lines[200:205] + [lines[0], lines[-1]]:
+                    self.assertIn(must, new.split("\n"))
+                self.assertNotIn(lines[100], new)
+
+    def test_maven_log_tags_are_not_json(self):
+        # [INFO] 開頭曾被當成 JSON，Maven 的輸出從不瘦身
+        log = maven_log()
+        new = self.new_output(self.run_hook("mvn test", log))["stdout"]
+        self.assertLess(len(new), len(log) // 2)
+        for must in ("in com.acme.SkippyTest", "<<< FAILURE! -- in com.acme.BrokenTest",
+                     "Tests run: 456, Failures: 1, Errors: 0, Skipped: 1", "BUILD SUCCESS"):
+            self.assertIn(must, new)
+        self.assertNotIn(f"in com.acme.{name(100)}Test", new)
+
+    def test_other_log_tags_are_not_json(self):
+        body = "\n".join(f"copy {name(i)} to dist" for i in range(400))
+        for first in ("[1/5] Resolving", "[ 50%] Building C object", "[12:30:01] Using gulpfile", "[1] webpack started",
+                      "[2026-01-02 12:30:01,123] INFO boot", "[\x1b[1;34mINFO\x1b[m] Scanning"):
+            with self.subTest(first):
+                self.assertIsNotNone(self.run_hook("make", first + "\n" + body))
+
     def test_unknown_long_output_is_conservative(self):
         lines = [f"processing item {i} of 3000 ok-ish" for i in range(3000)]
         log = "\n".join(lines)
@@ -167,6 +238,14 @@ class TrimTest(unittest.TestCase):
     def test_json_and_special_responses_untouched(self):
         big_json = json.dumps([{"i": i, "name": f"pkg-{i}"} for i in range(2000)])
         self.assertIsNone(self.run_hook("npm ls --json", big_json))
+        rows = [f"{name(i)} {i}" for i in range(400)]
+        for text in (json.dumps(rows, indent=1), json.dumps({"rows": rows}, indent=1), json.dumps(list(range(900)), indent=1),
+                     json.dumps([[r] for r in rows], indent=1), "\n".join(f"[{i}, {i * 7}]" for i in range(900)),
+                     "\n".join(f"[{i}]" for i in range(1500)), "[]\n" + "\n".join(json.dumps([r]) for r in rows),
+                     "[" + "\n ".join(f"('{r}', None)," for r in rows) + "]",
+                     "\x1b[1;39m[\n" + "\n".join(f'  \x1b[0;32m"{r}"\x1b[0m,' for r in rows) + "\n]"):
+            with self.subTest(text[:20]):
+                self.assertIsNone(self.run_hook("make report", text))
         log = npm_install_log()
         self.assertIsNone(self.run_hook("npm install", log, persistedOutputPath="/tmp/x"))
         self.assertIsNone(self.run_hook("npm install", log, backgroundTaskId="b1"))

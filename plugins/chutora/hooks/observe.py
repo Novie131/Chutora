@@ -10,7 +10,7 @@
   agent     main（主對話）或子 agent 類型（例如 worker、Explore）
   signal    tool_ok、tool_fail、repeat_error、delegation_result、internal_agent（SubagentStop 沒有 agent_type）、
             user_correction、user_choice、user_prompt、
-            guard_ask／guard_deny（由 guard.py 呼叫 append() 寫入：被守門攔下的呼叫不會有 PostToolUse）、
+            guard_ask／guard_deny（由 guard.py 呼叫 journal.append() 寫入：被守門攔下的呼叫不會有 PostToolUse）、
             trimmed（trim.py／mcptrim.py 實際瘦身時寫入：工具、原長度 orig_chars、省下 saved_chars）、
             reread（dedup.py 判定重讀時寫入：專案內的相對路徑或專案外路徑的雜湊、第幾次 n、省下 saved_chars）
   tool      工具名（沒有就省略）
@@ -27,68 +27,19 @@ import json
 import os
 import re
 import sys
-import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from redact import short  # noqa: E402
-try:
-    from compact import hub as _hub  # noqa: E402
-except Exception:  # pragma: no cover
-    _hub = lambda sub="": ("/chutora " + sub).rstrip()  # noqa: E731
+from core.redact import short  # noqa: E402
+from core.signals import CORRECTION, ERROR_HINT  # noqa: E402
+from journal import agent_of, append, enabled, now, strict  # noqa: E402
 
-KEEP_ARCHIVES = 5
 STATE_SESS_CAP = 20
 STATE_SIG_CAP = 60
 
-CORRECTION = re.compile(
-    r"(不對|錯了|搞錯|弄錯|我不是要這個|不是我要的|不是這樣|不是這個意思|你誤會|誤會了|別這樣做|不要這樣做|重做一次|"
-    r"\bthat'?s (?:wrong|not (?:it|right|what i (?:asked|meant|wanted)))\b|\bthat is (?:wrong|not what)\b|"
-    r"\bnot what i (?:asked|meant|wanted)\b|\byou misunderstood\b|\bwrong (?:file|approach|place|one)\b|"
-    r"\b(?:undo|revert) (?:that|this|it)\b|\bno,? (?:that'?s|this is) not\b|\bi didn'?t ask (?:for|you to)\b)",
-    re.I)
 CHOICE = re.compile(
     r"^\s*(?:\d{1,2}|[a-dA-D]|(?:選|就|用)\s*\S{1,8}|第\s*[一二三四五六七八九十\d]+\s*(?:個|項|種|題|案)?|"
     r"(?:option|choice)\s*\w{1,4}|(?:the )?(?:first|second|third|last) one)\s*[。.!！]?\s*$", re.I)
-ERROR_HINT = ("error", "exception", "traceback", "failed", "not found", "no such file", "permission denied",
-              "fatal:", "refused", "timed out", "錯誤", "失敗", "找不到", "無法")
-
-
-def enabled():
-    if os.environ.get("CHUTORA_OBSERVE", "").strip() == "0":
-        return False
-    try:
-        with open(os.path.join(os.path.expanduser("~"), ".claude", "chutora", "observe")) as f:
-            return f.read().strip().lower() != "off"
-    except OSError:
-        return True
-
-
-def privacy():
-    """回傳 ("strict"|"normal", 來源)。環境變數優先，其次 ~/.claude/chutora/observe-privacy。"""
-    v = os.environ.get("CHUTORA_OBSERVE_PRIVACY", "").strip().lower()
-    if v in ("strict", "normal"):
-        return v, "CHUTORA_OBSERVE_PRIVACY=" + v
-    try:
-        with open(os.path.join(os.path.expanduser("~"), ".claude", "chutora", "observe-privacy")) as f:
-            if f.read().strip().lower() == "strict":
-                return "strict", _hub("observe privacy strict")
-    except OSError:
-        pass
-    return "normal", ""
-
-
-def strict():
-    return privacy()[0] == "strict"
-
-
-def now():
-    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
-
-
-def agent_of(data):
-    t = data.get("agent_type")
-    return str(t).split(":")[-1] if t else "main"
 
 
 def rel(path, root):
@@ -185,28 +136,6 @@ def bump(state_path, session, sig):
     return sigs[sig]
 
 
-def rotate(path):
-    try:
-        limit = float(os.environ.get("CHUTORA_OBSERVE_MAX_MB") or 5) * 1024 * 1024
-    except ValueError:
-        limit = 5 * 1024 * 1024
-    try:
-        if os.path.getsize(path) <= limit:
-            return
-    except OSError:
-        return
-    arch = os.path.join(os.path.dirname(path), "archive")
-    os.makedirs(arch, exist_ok=True)
-    dst = os.path.join(arch, "observations-" + time.strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}.jsonl")
-    os.replace(path, dst)
-    olds = sorted(os.path.join(arch, x) for x in os.listdir(arch) if x.startswith("observations-"))
-    for old in olds[:-KEEP_ARCHIVES]:
-        try:
-            os.remove(old)
-        except OSError:
-            pass
-
-
 def resolve_guard(data, ddir):
     """守門問過的同一個 tool_use_id 真的執行了 → 在變更紀錄標成 approved。"""
     tid = data.get("tool_use_id")
@@ -283,42 +212,6 @@ def build(data, ddir, root):
     return None
 
 
-def append(rec, cwd=None):
-    """寫入一筆紀錄（已關閉時不寫）。給 guard.py 這類其他 hook 用。"""
-    if not enabled():
-        return
-    from projectid import project_data_dir
-    ddir = project_data_dir(cwd)
-    rec = {k: v for k, v in rec.items() if v not in (None, "")}
-    path = os.path.join(ddir, "observations.jsonl")
-    rotate(path)
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-
-
-def where(path, cwd=None):
-    """檔案路徑在觀察紀錄裡的寫法：專案內 → 相對路徑；專案外 → {"file_hash": sha256 前 12 字元}。"""
-    import hashlib
-    from projectid import project_info
-    try:
-        root = project_info(cwd)["root"]
-    except Exception:
-        root = None
-    p = os.path.abspath(str(path or ""))
-    if root and (p == root or p.startswith(root.rstrip("/") + "/")):
-        return {"file": os.path.relpath(p, root)}
-    return {"file_hash": hashlib.sha256(p.encode("utf-8", "replace")).hexdigest()[:12]}
-
-
-def note(data, signal, **fields):
-    """給 trim.py／mcptrim.py／dedup.py 用：寫一筆訊號，任何錯誤都吞掉（不影響工具結果、不輸出）。"""
-    try:
-        append(dict({"ts": now(), "session": data.get("session_id"), "agent": agent_of(data), "signal": signal,
-                     "tool": data.get("tool_name")}, **fields), data.get("cwd"))
-    except Exception:
-        pass
-
-
 def process(data):
     if not isinstance(data, dict):
         return
@@ -339,13 +232,8 @@ def process(data):
     ddir = project_data_dir(data.get("cwd"))
     root = project_info(data.get("cwd"))["root"]
     rec = build(data, ddir, root)
-    if not rec:
-        return
-    rec = {k: v for k, v in rec.items() if v not in (None, "")}
-    path = os.path.join(ddir, "observations.jsonl")
-    rotate(path)
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    if rec:
+        append(rec, data.get("cwd"))
 
 
 def main():

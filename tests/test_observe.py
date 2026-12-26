@@ -1,6 +1,9 @@
-"""觀察 hook（observe.py）、專案 id（projectid.py）、遮罩（redact.py）與變更紀錄（changes.py）的測試。"""
+"""觀察 hook（observe.py）、專案 id（projectid.py）、遮罩（core/redact.py）與變更紀錄（changes.py）的測試。"""
 import json
 import os
+
+# 效果實驗（ab.py）預設會把一半的動作分到對照組；這裡測的是機制本身，固定關掉。分組另外在 test_ab.py 測
+os.environ["CHUTORA_AB"] = "0"
 import subprocess
 import sys
 import tempfile
@@ -15,7 +18,7 @@ sys.path.insert(0, str(HOOKS))
 
 import changes  # noqa: E402
 import projectid  # noqa: E402
-from redact import redact, short  # noqa: E402
+from core.redact import redact, short  # noqa: E402
 
 
 class ObserveTest(unittest.TestCase):

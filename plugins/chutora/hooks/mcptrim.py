@@ -6,7 +6,7 @@ Slack、資料庫、網頁這類 MCP 工具常回傳一大坨資料。超過門�
 - 純文字、Markdown（例如使用說明、文件內容）預設一律不動：這類輸出通常每一行都有用，
   曾經發生把 connector 的 guide 說明砍掉 204 行的事。JSON 裡的長字串欄位預設也不截斷，理由相同。
   真的想瘦身純文字時，設 CHUTORA_MCP_TRIM_TEXT=1（或 ~/.claude/chutora/mcp-trim-text 寫 on），
-  就會沿用 trim.py 的行規則並截斷 JSON 長字串。
+  就會沿用 core/slim.py 的行規則並截斷 JSON 長字串。
 原文一定另存到 ~/.claude/chutora/raw/<tool_use_id>.log，並在輸出最後寫明路徑。
 回傳形狀照抄原本的（字串、content 陣列、或帶 content 的物件），圖片等非文字區塊不動，
 用 PostToolUse 的 hookSpecificOutput.updatedMCPToolOutput 替換。
@@ -23,17 +23,15 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from trim import add_stats, cfg_file, conf_dir, mode, observe_trimmed, save_raw_text, shrink  # noqa: E402
-from trim import classify, enabled as bash_trim_enabled, note as bash_note  # noqa: E402
+from core.lang import lang  # noqa: E402
+from core.paths import conf_dir  # noqa: E402
+from core.slim import classify, new_totals, shrink, structured  # noqa: E402
+from entry import hub  # noqa: E402
+from trim import ab_gate, add_stats, cfg_file, drop_raw, mode, observe_trimmed, save_raw_text  # noqa: E402
+from trim import enabled as bash_trim_enabled, note as bash_note  # noqa: E402
 
 # Cowork 在使用者電腦上跑指令的工具。輸出是純文字的 shell 結果，比照 Bash 瘦身（開關也跟 Bash 瘦身一樣）。
 DEVICE_SHELL = re.compile(r"^mcp__.+__device_bash$")
-
-try:
-    from compact import lang, hub
-except Exception:  # pragma: no cover
-    lang = lambda: "en"  # noqa: E731
-    hub = lambda sub="": ("/chutora " + sub).rstrip()  # noqa: E731
 
 # 各模式：(超過幾字元才處理, 陣列保留幾筆, 字串欄位最長幾字元)
 LIMITS = {
@@ -174,11 +172,10 @@ def process_device(data, resp, shape, blocks):
     if kind == "skip":
         return None
     md = mode()
-    total = {"orig_lines": 0, "orig_chars": 0, "skipped": 0, "saved": 0, "progress": 0, "repeat": 0, "other": 0,
-             "warn": 0}
+    total = new_totals()
 
     def one(text):
-        if not isinstance(text, str) or text.lstrip()[:1] in ("{", "["):
+        if not isinstance(text, str) or structured(text):
             return None
         r = shrink(text, kind, md)
         if r:
@@ -216,6 +213,9 @@ def process_device(data, resp, shape, blocks):
         new_resp = bl if shape == "list" else dict(new_resp, content=bl)
     saved = before - len(json.dumps(new_resp, ensure_ascii=False))
     if saved <= 0:
+        return None
+    if not ab_gate("trim", data, data.get("tool_use_id") or cmd, saved_chars=saved, orig_chars=before, kind="device"):
+        drop_raw(path)
         return None
     add_stats(saved, "device", session_id=data.get("session_id"))
     observe_trimmed(data, before, saved, "device")
@@ -276,6 +276,10 @@ def process(data):
         new_resp = blocks2 if shape == "list" else dict(new_resp, content=blocks2)
     saved = total_before - len(json.dumps(new_resp, ensure_ascii=False))
     if saved <= 0:
+        return None
+    if not ab_gate("mcp-trim", data, data.get("tool_use_id") or tool, saved_chars=saved, orig_chars=total_before,
+                   kind="mcp"):
+        drop_raw(path)
         return None
     add_stats(saved, "mcp", session_id=data.get("session_id"))
     observe_trimmed(data, total_before, saved, "mcp")

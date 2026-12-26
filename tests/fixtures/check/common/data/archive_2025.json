@@ -1,0 +1,5 @@
+[
+ {"id": "A1", "cust_id": "C1", "lines": [{"qty": 2, "price": 10.0}], "coupon": 0},
+ {"id": "A2", "cust_id": "C2", "lines": [{"qty": 1, "price": 7.5}], "coupon": 0},
+ {"id": "A3", "cust_id": "C1", "lines": [{"qty": 1, "price": 5.0}], "coupon": 1.0}
+]

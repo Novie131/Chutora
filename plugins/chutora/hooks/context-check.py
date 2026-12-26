@@ -14,20 +14,10 @@
 import json, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-try:
-    from compact import compact_point, remind_tokens
-    THRESHOLD = remind_tokens()
-except Exception:  # compact.py 缺檔也不擋提醒
-    compact_point = lambda: None  # noqa: E731
-try:
-    from compact import lang
-except Exception:
-    lang = lambda: "en"  # noqa: E731
-try:
-    from compact import remind_enabled
-except Exception:
-    remind_enabled = lambda: False  # noqa: E731
-    THRESHOLD = int(os.environ.get("CONTEXT_REMIND_TOKENS") or 100000)
+from compact import compact_point, remind_enabled, remind_tokens  # noqa: E402
+from core.lang import lang, note_prompt_lang  # noqa: E402
+
+THRESHOLD = remind_tokens()
 STEP = 40000
 KEEP = 50  # 狀態檔只留最近這麼多個對話
 STATE_PATH = os.path.join(
@@ -124,11 +114,7 @@ def reminder(now):
 def main():
     try:
         data = json.load(sys.stdin)
-        try:  # 順便偵測使用者的語言（純本地、不輸出）
-            from compact import note_prompt_lang
-            note_prompt_lang(data.get("prompt"))
-        except Exception:
-            pass
+        note_prompt_lang(data.get("prompt"))  # 順便偵測使用者的語言（純本地、不輸出、不丟例外）
         if not remind_enabled():
             return
         path = data.get("transcript_path")
@@ -142,6 +128,12 @@ def main():
         return  # 任何錯誤都不擋使用者的訊息
     if bucket(now) < 0 or bucket(now) <= prev:
         return
+    try:  # 效果實驗：以 session 為單位，同一個對話的提醒全在同一組
+        import ab
+        if not ab.gate("remind", data, data.get("session_id") or path, ctx=now, bucket=bucket(now)):
+            return
+    except Exception:
+        pass
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "UserPromptSubmit",
         "additionalContext": reminder(now),

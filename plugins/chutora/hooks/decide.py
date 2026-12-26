@@ -45,12 +45,10 @@ import uuid
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import changes  # noqa: E402
-
-try:
-    from compact import lang, hub
-except Exception:  # pragma: no cover
-    lang = lambda: "en"  # noqa: E731
-    hub = lambda sub="": ("/chutora " + sub).rstrip()  # noqa: E731
+from core.lang import lang  # noqa: E402
+from core.paths import conf_dir  # noqa: E402
+from core.shell import git_parts, is_secret, resolve, rm_targets, tokenize  # noqa: E402
+from entry import hub  # noqa: E402
 
 ALPHA, M = 1.0, 5.0
 SIM_MIN = 0.6
@@ -83,10 +81,6 @@ def new_id():
 
 
 # ------------------------------------------------------------------ 設定與路徑
-def conf_dir():
-    return os.path.join(os.path.expanduser("~"), ".claude", "chutora")
-
-
 def engine_enabled():
     if os.environ.get("CHUTORA_DECIDE", "").strip() == "0":
         return False
@@ -570,7 +564,7 @@ def pending(pd=None, transcript=None):
 
 
 def _summ(c, n=60):
-    from redact import short
+    from core.redact import short
     return short(re.sub(r"^Bash:\s*", "", str(c.get("summary") or "")), n)
 
 
@@ -716,8 +710,8 @@ def _real(p):
 
 def _features(category, action, rels, root, cwd, tracked):
     try:
-        import guard as g
-        branch = g.current_branch(cwd)
+        from projectid import current_branch
+        branch = current_branch(cwd)
     except Exception:
         branch = None
     try:
@@ -751,7 +745,6 @@ def classify(data, hits=None):
     """這個 Bash 呼叫是不是可以學的類型？回傳候選 dict 或 None。
     只接受「整段指令就只有這件事」：rm／rmdir／unlink 專案內的路徑（可加 cd），或單獨一個 git reset --hard／git clean；
     有管線、重導向、$(...)、反引號、變數、其他指令或 sudo 之類前綴，一律不算（避免連帶放行別的東西）。"""
-    import guard as g
     cmd = (data.get("tool_input") or {}).get("command")
     if not isinstance(cmd, str) or not cmd.strip() or "`" in cmd or "$" in cmd or "\n" in cmd.strip():
         return None
@@ -762,7 +755,7 @@ def classify(data, hits=None):
     rroot = _real(root)
     cwd = os.path.normpath(data.get("cwd") or root)
     try:
-        segs = g.tokenize(cmd)
+        segs = tokenize(cmd)
     except Exception:
         return None
     work = []
@@ -771,7 +764,7 @@ def classify(data, hits=None):
         if s.redirs or not a:
             return None
         if a[0] == "cd" and len(a) == 2:
-            full, unres, globbed = g.resolve(a[1], cwd)
+            full, unres, globbed = resolve(a[1], cwd)
             if unres or globbed or not under(_real(full), rroot):
                 return None
             cwd = full
@@ -783,7 +776,7 @@ def classify(data, hits=None):
         a = work[0]
         if len(work) != 1 or a[0] != "git" or len(a) < 2:
             return None
-        sub, args, cdir = g.git_parts(a)
+        sub, args, cdir = git_parts(a)
         if cdir or a[1] != sub:
             return None
         if sub == "reset" and "--hard" in args and "git-reset-hard" in rules:
@@ -802,7 +795,7 @@ def classify(data, hits=None):
     for a in work:
         if a[0] not in ("rm", "rmdir", "unlink"):
             return None
-        r = g.rm_targets(a)
+        r = rm_targets(a)
         if not r or not r[1]:
             return None
         rec = rec or r[0]
@@ -817,7 +810,7 @@ def classify(data, hits=None):
             if not (under(c, root) or under(c, rroot)) or c in (root, rroot):
                 return None
         rel = os.path.relpath(_real(f), rroot)
-        if rel.split(os.sep)[0] == ".git" or g.is_secret(f):
+        if rel.split(os.sep)[0] == ".git" or is_secret(f):
             return None
         rels.append(rel)
     rv = reversibility(rels, rroot) if rels else {"recoverable": True, "impact": False, "basis": "nothing to delete",
@@ -997,7 +990,7 @@ def _label(s):
 
 def _strict():
     try:
-        from observe import strict
+        from journal import strict
         return strict()
     except Exception:
         return False
@@ -1007,7 +1000,7 @@ def _key(text, limit, strict):
     """存進 decisions.jsonl 的寫法：一般存前 limit 字（遮罩金鑰，和 observe 的「選擇存前 40 字」一致）；
     嚴格隱私（/chutora observe privacy strict）只存 sha256 前 12 字元，照樣比得出同一個選項。"""
     import hashlib
-    from redact import short
+    from core.redact import short
     t = re.sub(r"\s+", " ", str(text or "")).strip()
     return "h:" + hashlib.sha256(t.encode("utf-8")).hexdigest()[:12] if strict else short(t, limit)
 

@@ -1,5 +1,8 @@
 import json
 import os
+
+# 效果實驗（ab.py）預設會把一半的動作分到對照組；這裡測的是機制本身，固定關掉。分組另外在 test_ab.py 測
+os.environ["CHUTORA_AB"] = "0"
 import shutil
 import subprocess
 import sys
@@ -514,6 +517,11 @@ class SessionStartTest(SessionStartBase):
         self.assertEqual((dst / "compact.py").read_text(), COMPACT.read_text())
         self.assertEqual((dst / "deck.py").read_text(), (HOOKS / "deck.py").read_text())  # 駕駛艙狀態列需要
         self.assertEqual((dst / "usage.py").read_text(), (HOOKS / "usage.py").read_text())  # 額度／上輪／淨省需要
+        for f in ("__init__.py", "paths.py", "lang.py"):  # 上面幾個檔都要匯入 core
+            self.assertEqual((dst / "core" / f).read_text(), (HOOKS / "core" / f).read_text())
+        out = subprocess.run([sys.executable, str(dst / "statusline.py")], input="{}", capture_output=True, text=True,
+                             env=dict(os.environ, HOME=str(self.home)))  # 同步過去的那份要能單獨執行
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
 
     def test_statusline_sync_skips_symlink(self):
         dst = self.home / ".claude" / "chutora" / "statusline"
@@ -524,6 +532,7 @@ class SessionStartTest(SessionStartBase):
         self.run_hook(plugin_root=HOOKS.parent)
         self.assertTrue((dst / "statusline.py").is_symlink())
         self.assertEqual(target.read_text(), "mine\n")
+        self.assertFalse((dst / "core").exists())  # 使用者自己管理的狀態列，不多放東西
 
     def test_no_sync_without_target_dir_or_plugin_root(self):
         self.run_hook(plugin_root=HOOKS.parent)
@@ -681,11 +690,11 @@ if __name__ == "__main__":
 
 
 class HubNameTest(unittest.TestCase):
-    """hooks 共用的入口指令名稱 compact.hub()。"""
+    """hooks 共用的入口指令名稱 entry.hub()。"""
     def run_hub(self, **env):
         e = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PLUGIN_ROOT")}
         e.update(env)
-        r = subprocess.run([sys.executable, "-c", "import compact; print(compact.hub('ok x'), compact.hub(), sep='|')"],
+        r = subprocess.run([sys.executable, "-c", "import entry; print(entry.hub('ok x'), entry.hub(), sep='|')"],
                            capture_output=True, text=True, env=e, cwd=str(HOOKS), timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.strip()

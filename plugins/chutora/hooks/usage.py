@@ -8,18 +8,20 @@
 - est_tokens：token 估算＝ASCII 字元÷4＋非 ASCII 字元×1.0（CJK 約 1 字 1 token；偏保守，寧可高估開銷）。
 - overhead_tokens：外掛的固定開銷估算（SessionStart 實際注入文字＋skills／agents 描述文字）以 est_tokens 估。
 - fmt_reset：額度重置時間的短字串。
+- usage-log.jsonl（同資料夾）：額度歷史，一行一筆 {"ts","model","session_id","five_hour":{...},"seven_day":{...}}。
+  只在 pct 或重置時間變了才寫；同一個重置窗內 pct 變小的讀數當過期（閒置 session 的舊值）丟掉。
+  超過 LOG_MAX_BYTES 時改名成 usage-log.1.jsonl（只留一份舊檔）。
+  model 是「讀到這筆的 session」的模型；多個 session 同時跑時，增量不一定全是它花的。
 """
 import json, os, re, time
 from datetime import datetime
+
+from core.paths import conf_dir
 
 VERSION = 1
 CHARS_PER_TOKEN = 4  # ASCII 每 token 約 4 字元
 NONASCII_TOKENS = 1.0  # 非 ASCII（主要是 CJK）每字約 1 token
 WEEKDAY = {"zh": "一二三四五六日", "en": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]}
-
-
-def conf_dir():
-    return os.path.join(os.path.expanduser("~"), ".claude", "chutora")
 
 
 def path():
@@ -90,6 +92,71 @@ def update(limits=None, claude=None, now=None, min_interval=5):
         if 0 <= now - newest < min_interval:
             return False
     return save(doc)
+
+
+LOG_MAX_BYTES = 2 << 20  # 約 2MB（一行約 200 bytes，約 1 萬筆）
+WINDOWS = ("five_hour", "seven_day")
+
+
+def log_path():
+    return os.path.join(conf_dir(), "usage-log.jsonl")
+
+
+def _last_log():
+    """usage-log.jsonl 最後一筆完整紀錄；沒有或壞掉回傳 None。"""
+    try:
+        with open(log_path(), "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 4096))
+            tail = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    for ln in reversed(tail):
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(d, dict):
+            return d
+    return None
+
+
+def log_limits(limits, model=None, session_id=None):
+    """把額度讀數附加到 usage-log.jsonl。回傳 True 表示有寫入；不丟例外。"""
+    try:
+        if not isinstance(limits, dict) or not any(isinstance(limits.get(w), dict) for w in WINDOWS):
+            return False
+        last = _last_log() or {}
+        changed = False
+        for w in WINDOWS:
+            new, old = limits.get(w), last.get(w)
+            if not isinstance(new, dict):
+                continue
+            if not isinstance(old, dict) or new.get("resets_at") != old.get("resets_at"):
+                changed = True
+                continue
+            if new.get("pct", 0) < old.get("pct", 0):
+                return False  # 同一重置窗內變小：閒置 session 的過期讀數
+            if new.get("pct") != old.get("pct"):
+                changed = True
+        if not changed:
+            return False
+        rec = {"ts": int(limits.get("updated_at") or time.time()), "model": model or None, "session_id": session_id}
+        for w in WINDOWS:
+            if isinstance(limits.get(w), dict):
+                rec[w] = limits[w]
+        p = log_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        try:
+            if os.path.getsize(p) > LOG_MAX_BYTES:
+                os.replace(p, os.path.join(conf_dir(), "usage-log.1.jsonl"))
+        except OSError:
+            pass
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        return True
+    except Exception:
+        return False
 
 
 def limits_from_stdin(rate_limits, now=None, source="claude-cli"):

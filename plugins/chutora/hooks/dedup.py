@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PostToolUse（Read、Cowork 的 device_bash）hook：讀檔去重。
 
-device_bash（使用者電腦上的 shell）：只讀指令（cat、head、grep、ls、find 不帶 -exec 等，見 guard.is_read_only_command）
+device_bash（使用者電腦上的 shell）：只讀指令（cat、head、grep、ls、find 不帶 -exec 等，見 core/shell.py 的 is_read_only_command）
 若「同一指令、完全相同的輸出」先前在這條對話鏈上出現過，輸出換成一行說明。輸出不到 DEVICE_MIN_CHARS 字元不處理。
 它由 mcptrim.py 在瘦身之前先呼叫（同一個輸出先去重，命中就不用瘦身，也避免兩個 hook 搶著改同一個輸出）。
 
@@ -32,18 +32,12 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from trim import add_stats, cfg_file, conf_dir  # noqa: E402
-
-try:
-    import observe
-except Exception:  # pragma: no cover
-    observe = None
-
-try:
-    from compact import lang, hub
-except Exception:  # pragma: no cover
-    lang = lambda: "en"  # noqa: E731
-    hub = lambda sub="": ("/chutora " + sub).rstrip()  # noqa: E731
+import journal  # noqa: E402
+from core.lang import lang  # noqa: E402
+from core.paths import conf_dir  # noqa: E402
+from core.shell import is_read_only_command  # noqa: E402
+from entry import hub  # noqa: E402
+from trim import ab_gate, add_stats, cfg_file  # noqa: E402
 
 MIN_CHARS = 1500
 DEVICE_MIN_CHARS = 400
@@ -178,8 +172,7 @@ def process_device(data):
     shape, text = device_texts(resp)
     if shape is None or len(text) < DEVICE_MIN_CHARS:
         return None
-    import guard
-    if not guard.is_read_only_command(cmd):
+    if not is_read_only_command(cmd):
         return None
     sid = data.get("session_id") or ""
     ctx = data.get("agent_id") or "main"
@@ -195,7 +188,8 @@ def process_device(data):
     out = None
     if prev and prev.get("hash") == h and prev.get("id"):
         ids = chain_tool_ids(transcript_for(data))
-        if ids is not None and prev["id"] in ids:
+        if ids is not None and prev["id"] in ids and ab_gate(
+                "dedup", data, tuid or key, saved_chars=len(text), kind="device", n=int(prev.get("n", 1)) + 1):
             prev["n"] = int(prev.get("n", 1)) + 1
             stub_text = device_stub(prev["n"], prev.get("t") or now)
             prev["t"] = now
@@ -238,19 +232,19 @@ def process(data):
     out = None
     if prev and prev.get("hash") == h and prev.get("id"):
         ids = chain_tool_ids(transcript_for(data))
-        if ids is not None and prev["id"] in ids:
+        if ids is not None and prev["id"] in ids and ab_gate(
+                "dedup", data, tuid or key, saved_chars=len(content), kind="read", n=int(prev.get("n", 1)) + 1):
             prev["n"] = int(prev.get("n", 1)) + 1
             text = stub(f.get("filePath") or ti.get("file_path"), prev["n"], prev["id"])
             new_file = dict(f, content=text, numLines=1)
             out = {"hookSpecificOutput": {"hookEventName": "PostToolUse",
                                           "updatedToolOutput": dict(resp, file=new_file)}}
             add_stats(len(content) - len(text), "dedup", session_id=data.get("session_id"))
-            if observe:  # 觀察紀錄：重讀（專案內記相對路徑，專案外只記路徑雜湊）
-                try:
-                    observe.note(data, "reread", n=prev["n"], saved_chars=len(content) - len(text),
-                                 **observe.where(f.get("filePath") or ti.get("file_path"), data.get("cwd")))
-                except Exception:
-                    pass
+            try:  # 觀察紀錄：重讀（專案內記相對路徑，專案外只記路徑雜湊）
+                journal.note(data, "reread", n=prev["n"], saved_chars=len(content) - len(text),
+                             **journal.where(f.get("filePath") or ti.get("file_path"), data.get("cwd")))
+            except Exception:
+                pass
     if out is None:
         seen[key] = {"hash": h, "id": tuid, "n": 1}
     save_state(st)

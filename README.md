@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/Novie131/chutora/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Novie131/chutora/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="version 0.16.0-beta.14" src="https://img.shields.io/badge/version-0.16.0--beta.14-FF6A26">
+  <img alt="version 0.16.0-beta.16" src="https://img.shields.io/badge/version-0.16.0--beta.16-FF6A26">
   <img alt="Claude Code plugin" src="https://img.shields.io/badge/Claude%20Code-plugin-1B2D52">
   <img alt="VS Code supported" src="https://img.shields.io/badge/VS%20Code-supported-1B2D52">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-2EA043"></a>
@@ -114,7 +114,7 @@
 | 功能 | 觸發 | 做什麼 |
 |---|---|---|
 | context 長度提醒 | 預設開啟 | 超過 10 萬 token 提醒一次，之後每多 4 萬再提醒（可用 `CONTEXT_REMIND_TOKENS` 調整）；平常不加任何 token（回測 69 個真實對話：到 10 萬就換新對話，比撐到自動壓縮省 8～15%）。不要的話設 `CHUTORA_CONTEXT_REMIND=0`，或在 `~/.claude/chutora/remind` 寫 `off` |
-| 自動交接快照 | 自動 | PreCompact（壓縮前）與 SessionEnd（結束時）由純腳本寫 `handoff-auto.md`：時間、分支與最近 3 個 commit、最近 5 則提示、碰過的檔案、最新待辦；不動你的 `handoff.md`，新對話只帶一行指標 |
+| 自動交接快照 | 自動 | PreCompact（壓縮前）與 SessionEnd（結束時）由純腳本寫 `handoff-auto.md`：時間、分支與最近 3 個 commit、最近 5 則提示、你糾正過的話、試過但失敗的做法、碰過的檔案、最新待辦；不動你的 `handoff.md`，新對話只帶一行指標 |
 | `handoff` | 指令 | 把目前任務、已完成、下一步、未決問題寫進 `handoff.md`，之後可以放心 `/clear`。說「交接一下」也會觸發 |
 | 交接筆記自動帶回 | 自動 | 新對話、`/clear`、自動壓縮之後，自動帶入分工慣例、記憶索引與 `handoff.md` |
 | 用量狀態列 | 選裝 | 顯示 `Opus │ 5h 42%(2h13m) │ 週 18%(週四23:15) │ ctx 95k │ 上輪 12.3k │ 淨≈-1.2k │ 本次 12k tok`：5 小時與每週額度（附重置時間）、context、上一輪 token、淨省≈、本 session 總量。「淨≈」是估算的省下量減去外掛固定開銷，照實顯示，可能是負的 |
@@ -135,7 +135,9 @@
 
 | 功能 | 觸發 | 做什麼 |
 |---|---|---|
-| loop guard | 自動 | 同一個錯誤一再重複時提醒換方向，只提醒不中斷；主對話是 Sonnet 時另外建議「寫交接 → 開新對話 → `/model opus`」換 Opus（不在原對話中途換，免得整段用 Opus 價重寫）；同時記錄各工具的使用次數 |
+| loop guard | 自動 | 同一個錯誤一再重複時提醒換方向，只提醒不中斷；主對話是 Sonnet 時另外建議直接在原對話 `/model opus` 換 Opus（不用重講背景；中途換模型實測平均約 $0.14），context 超過 15 萬才建議「寫交接 → 開新對話 → `/model opus`」；同時記錄各工具的使用次數 |
+| 交接提醒 | 自動 | 主對話是 Opus、context 6 萬以上、同一則提示裡第 3 次親手改檔或跑會寫入的指令（這一輪還沒叫過子 agent）時，提醒一次：方向已定的實作交給 worker，小改動照樣自己做完；只提醒不擋，`/chutora delegate off` 關閉；參加效果實驗 |
+| 效果實驗 | 自動 | 每個省 token 機制（輸出瘦身、MCP 瘦身、讀檔去重、context 提醒、反問提醒、loop guard、交接提醒）在你自己的日常使用裡隨機一半照常、一半當對照組，`/chutora ab report` 比較兩組的成本、回頭補看率與糾正率，給出「省／更貴／看不出差別／還在收集」；危險守門、決策引擎與你明確說「先問我」不參加。觀察紀錄關掉時不做實驗；`/chutora ab off` 關閉，`CHUTORA_AB_SKIP=trim,dedup` 讓個別機制不參加 |
 | `toolprune` | 指令 | 開場盤點：每個新對話開場就佔 token 的外掛、MCP、skill、CLAUDE.md、hook 注入各佔多少、最後一次用到是何時，列出沒在用、可以關掉的。只建議不自動改，一步就能復原 |
 | 每週回顧 | 自動 | 每週第一個對話附一行估算：派工省下的模型價差，以及瘦身與去重擋在 context 外的 token；`CHUTORA_WEEKLY=0` 關閉 |
 | `usage-stats` | 指令 | 量主對話 context 長度、各 agent 的派工次數、token 用量與估計金額；加 `--html` 輸出有每日圖表的報表 |
@@ -232,7 +234,7 @@
 
 **4. 卡住怎麼辦**
 
-- 同一個錯誤一直重複時，loop guard 會提醒 Claude 換方向；主對話是 Sonnet 時還會建議你寫交接、開新對話再 `/model opus`。你也可以直接說「換個做法」或「先停下來整理目前試過什麼」。
+- 同一個錯誤一直重複時，loop guard 會提醒 Claude 換方向；主對話是 Sonnet 時還會建議你直接打 `/model opus`（context 超過 15 萬時改建議寫交接、開新對話再換）。你也可以直接說「換個做法」或「先停下來整理目前試過什麼」。
 - 想退回之前的狀態：Claude Code 內建的 `/rewind`（或按兩下 Esc）能還原主對話直接改的檔案；子 agent 和 Bash 指令改的檔案不在它的範圍內，這部分請用 git 還原。
 - 想換個乾淨的對話重來：說「交接一下」寫好 `handoff.md`，再 `/clear`。
 
@@ -276,7 +278,7 @@ flowchart LR
 - **Skills**：`handoff` 寫 `handoff.md`；`research` 查外部資料並附來源；`usage-stats` 量測主對話 context 長度、各 agent 的派工次數、token 用量與估計金額（唯讀；加 `--html` 可輸出圖表報表）；`route-setup` 是一次性完整設定。
 - **Hooks**：SessionStart 帶入分工慣例、記憶索引與交接筆記；PreCompact／SessionEnd 自動寫交接快照；UserPromptSubmit 在 context 超過 10 萬時提醒換新對話（預設開啟）。
 - **新增能力**：`evidence-analysis`（證據導向分析：結論分 觀察／推論／未知 並附出處）；`security-review`／`security-test`（防禦性安全：靜態審查＋授權動態測試）。安全能力只用於你自己或明確授權的程式碼與環境，動態測試只在隔離環境、不碰 production、不外送資料。
-- **省 token 與自我強化**：`toolprune`（指認長期沒用到的工具、建議停用，可逆）；`harness-tune`（針對某類任務調整 harness，改前確認、可回滾，取自 harness2）；PostToolUse `loop guard` hook（同一錯誤重複就提醒換方向，只提醒不中斷，取自 TokenEconomizer）；micro-skills（把這個 repo 的固定指令事實記進記憶，少走回頭路）。
+- **省 token 與自我強化**：`toolprune`（指認長期沒用到的工具、建議停用，可逆）；`harness-tune`（針對某類任務調整 harness，改前確認、可回滾，取自 harness2）；PostToolUseFailure `loop guard` hook（同一錯誤重複就提醒換方向，只提醒不中斷，取自 TokenEconomizer）；micro-skills（把這個 repo 的固定指令事實記進記憶，少走回頭路）。
 
 主對話怎麼分工，不靠你的 CLAUDE.md：SessionStart hook 會在每個 session 開始時把分工表帶進去（內容見 `hooks/guide.md`）。設計理由與取捨見 [docs/spec.md](docs/spec.md)。
 
@@ -361,7 +363,7 @@ ANTHROPIC_API_KEY=... python3 bench/run.py --runs 3 --model opus
 
 ## <img src="assets/icons/pin.svg" width="26" height="26" alt=""> 狀態
 
-**v0.16.0-beta.14 — 早期版本（實驗中：main）。** 0.10.0 以前叫 smart-agent-route、0.7.0 以前叫 tiered-agents，升級請先移除舊版（見 [docs/部署安裝.md](docs/部署安裝.md#從-smart-agent-route0100-以前升級)）。 context 提醒（12/08 起預設開啟）、handoff、bulk、Explore 覆蓋版移植自作者的個人設定：hook 已在真實對話中觸發、Explore 與 bulk 已確認跑在 Haiku，但都還在驗證期。worker-hard 升級鏈、research skill 與 plugin 形式的 hook 尚未實際使用。agent-board 與 reply-detail 已在 VS Code 擴充 2.1.301 實測過看板；常駐模式、看板裡的按鈕與回覆格式注入還在驗證。0.12 新增的 `/chutora`、doctor、三種模式、中英雙語與每週回顧已有單元測試，還沒在真實對話中長期驗證。0.13 的噪音輸出瘦身與 0.14 的讀檔去重、MCP 輸出瘦身、反問都有單元測試，但替換工具輸出的格式是依 Claude Code 型別定義與官方文件推斷，還沒在真實對話中確認。0.16 的危險守門、觀察紀錄與 MCP 瘦身修正有單元測試，並用 `claude -p`（Claude Code 2.1.319）實測過：守門在預設模式與 `--dangerously-skip-permissions` 下都把要問的指令攔下沒有執行、一般指令照常執行；觀察紀錄不增加 token；長篇純文字的 MCP 輸出完整保留、長 JSON 陣列照常瘦身。0.16.0-beta.2 的略過權限模式直接擋、route-setup 只問一次、觀察紀錄隱私開關與被瘦身／重讀訊號有單元測試，並用 `claude -p --dangerously-skip-permissions`（Claude Code 2.1.319）實測：hook 收到的 `permission_mode` 是 `bypassPermissions`，force push 到不存在的 remote 被直接擋下、訊息正確，`git reset --hard` 仍是「先問你」（非互動沒人確認所以沒執行），一般指令照常；觀察紀錄出現 `trimmed` 與 `reread`。互動模式下守門跳出的確認畫面還沒實測，可照[疑難排解](docs/troubleshooting.md#在你自己的互動式-claude-code-驗證危險守門)自己驗證。 0.16.0-beta.3 的決策引擎有單元測試（公式、平滑、冷啟動、相似度、校準、門檻與模式、復原點與 undo、通知與回饋、守門整合），並用 `claude -p`（Claude Code 2.1.319、Sonnet）實測：暫存專案裡 `rm -rf build/` 第一次在略過權限模式下照常執行、先建復原點並在回覆結尾附一行；回 `/chutora:chutora ok <id> auto`（由 UserPromptSubmit hook 直接處理）後，預設權限模式的 `claude -p` 也自動執行了同一個指令並通知，換成 `rm -rf dist/` 就沒有自動（被拒）；`/chutora:chutora undo <id>` 把 `build/` 還原；force push 到不存在的 remote 在略過權限模式下直接擋、預設模式先問，回 `ok … auto` 也學不成自動；settings 的 `permissions.deny` 仍然優先於 hook 的 allow。一般流程每個請求固定多約 320 個輸入 token（分工慣例多兩行）。互動模式下的通知與回饋還沒實測。0.16.0-beta.8 新增的用量儀表（狀態列額度／上輪／淨省≈、Mac 選單列、面板額度區、PreCompact／SessionEnd 自動交接快照、提醒預設關閉）有單元測試；狀態列用假的 stdin JSON 在雲端容器實跑通過，選單列用假 usage.json 與假 Codex 檔案在 Linux 實跑通過，面板 mod 以 `claude plugin test` 掛載通過；真實訂閱帳號的互動式 CLI、macOS＋SwiftBar、真實 Desktop／VS Code 面板與真實 Codex 檔案都還沒實測，詳見[支援平台](docs/spec.md#支援平台目標四個平台都有效)。淨省≈ 是估算，照實顯示，可能是負的，不代表固定省下多少。0.16.0-beta.11 依 `claude -p` 實測（每組 2 次、合成題）把分工慣例改成主對話自己做小改、大改動才給 worker，並建議日常用 Sonnet、難題切 Opus；長時間除錯與架構設計還沒測。0.16.0-beta.14 新增狀態列的快取到期時刻（依本機 7,892 次呼叫實測：主對話快取 1 小時、子 agent 5 分鐘）與 `toolprune` 開場盤點，有單元測試並在作者的桌面版 Code 實跑過；其他人的環境還沒驗證。0.16.0-beta.14 依回測（69 個真實對話：context 到 10 萬就換新對話，比撐到自動壓縮省 8～15%，API 等值、未計品質損失）把 context 提醒改回預設開啟；loop guard 在主對話是 Sonnet 時建議寫交接、開新對話再 `/model opus`；worker-hard 改用 Opus。都有單元測試，提醒與 loop guard 的新提示還沒在真實對話中觸發過。
+**v0.16.0-beta.16 — 早期版本（實驗中：main）。** 0.10.0 以前叫 smart-agent-route、0.7.0 以前叫 tiered-agents，升級請先移除舊版（見 [docs/部署安裝.md](docs/部署安裝.md#從-smart-agent-route0100-以前升級)）。 context 提醒（12/08 起預設開啟）、handoff、bulk、Explore 覆蓋版移植自作者的個人設定：hook 已在真實對話中觸發、Explore 與 bulk 已確認跑在 Haiku，但都還在驗證期。worker-hard 升級鏈、research skill 與 plugin 形式的 hook 尚未實際使用。agent-board 與 reply-detail 已在 VS Code 擴充 2.1.301 實測過看板；常駐模式、看板裡的按鈕與回覆格式注入還在驗證。0.12 新增的 `/chutora`、doctor、三種模式、中英雙語與每週回顧已有單元測試，還沒在真實對話中長期驗證。0.13 的噪音輸出瘦身與 0.14 的讀檔去重、MCP 輸出瘦身、反問都有單元測試，但替換工具輸出的格式是依 Claude Code 型別定義與官方文件推斷，還沒在真實對話中確認。0.16 的危險守門、觀察紀錄與 MCP 瘦身修正有單元測試，並用 `claude -p`（Claude Code 2.1.319）實測過：守門在預設模式與 `--dangerously-skip-permissions` 下都把要問的指令攔下沒有執行、一般指令照常執行；觀察紀錄不增加 token；長篇純文字的 MCP 輸出完整保留、長 JSON 陣列照常瘦身。0.16.0-beta.2 的略過權限模式直接擋、route-setup 只問一次、觀察紀錄隱私開關與被瘦身／重讀訊號有單元測試，並用 `claude -p --dangerously-skip-permissions`（Claude Code 2.1.319）實測：hook 收到的 `permission_mode` 是 `bypassPermissions`，force push 到不存在的 remote 被直接擋下、訊息正確，`git reset --hard` 仍是「先問你」（非互動沒人確認所以沒執行），一般指令照常；觀察紀錄出現 `trimmed` 與 `reread`。互動模式下守門跳出的確認畫面還沒實測，可照[疑難排解](docs/troubleshooting.md#在你自己的互動式-claude-code-驗證危險守門)自己驗證。 0.16.0-beta.3 的決策引擎有單元測試（公式、平滑、冷啟動、相似度、校準、門檻與模式、復原點與 undo、通知與回饋、守門整合），並用 `claude -p`（Claude Code 2.1.319、Sonnet）實測：暫存專案裡 `rm -rf build/` 第一次在略過權限模式下照常執行、先建復原點並在回覆結尾附一行；回 `/chutora:chutora ok <id> auto`（由 UserPromptSubmit hook 直接處理）後，預設權限模式的 `claude -p` 也自動執行了同一個指令並通知，換成 `rm -rf dist/` 就沒有自動（被拒）；`/chutora:chutora undo <id>` 把 `build/` 還原；force push 到不存在的 remote 在略過權限模式下直接擋、預設模式先問，回 `ok … auto` 也學不成自動；settings 的 `permissions.deny` 仍然優先於 hook 的 allow。一般流程每個請求固定多約 320 個輸入 token（分工慣例多兩行）。互動模式下的通知與回饋還沒實測。0.16.0-beta.8 新增的用量儀表（狀態列額度／上輪／淨省≈、Mac 選單列、面板額度區、PreCompact／SessionEnd 自動交接快照、提醒預設關閉）有單元測試；狀態列用假的 stdin JSON 在雲端容器實跑通過，選單列用假 usage.json 與假 Codex 檔案在 Linux 實跑通過，面板 mod 以 `claude plugin test` 掛載通過；真實訂閱帳號的互動式 CLI、macOS＋SwiftBar、真實 Desktop／VS Code 面板與真實 Codex 檔案都還沒實測，詳見[支援平台](docs/spec.md#支援平台目標四個平台都有效)。淨省≈ 是估算，照實顯示，可能是負的，不代表固定省下多少。0.16.0-beta.11 依 `claude -p` 實測（每組 2 次、合成題）把分工慣例改成主對話自己做小改、大改動才給 worker，並建議日常用 Sonnet、難題切 Opus；長時間除錯與架構設計還沒測。0.16.0-beta.14 新增狀態列的快取到期時刻（依本機 7,892 次呼叫實測：主對話快取 1 小時、子 agent 5 分鐘）與 `toolprune` 開場盤點，有單元測試並在作者的桌面版 Code 實跑過；其他人的環境還沒驗證。0.16.0-beta.14 依回測（69 個真實對話：context 到 10 萬就換新對話，比撐到自動壓縮省 8～15%，API 等值、未計品質損失）把 context 提醒改回預設開啟；loop guard 在主對話是 Sonnet 時建議寫交接、開新對話再 `/model opus`；worker-hard 改用 Opus。都有單元測試，提醒與 loop guard 的新提示還沒在真實對話中觸發過。0.16.0-beta.15 新增交接提醒：依本機一個月紀錄（Opus 主對話親手改檔占總成本 57%），Opus 主對話 context 6 萬以上、同一則提示第 3 次親手寫入時，建議交給 worker；目前隨機一半提醒、一半只記錄，同期比較省不省，結論出來前不宣稱效果。有單元測試，還沒在真實對話中觸發過。0.16.0-beta.16 新增效果實驗：瘦身、MCP 瘦身、讀檔去重、context 提醒、反問、loop guard、交接提醒在日常使用裡隨機一半照常、一半當對照組，`/chutora ab report` 比較兩組並給出省／更貴／看不出差別／還在收集。分析流程用作者 391 個真實輪次做過 A/A 檢查（兩組都沒動作，結果正確地看不出差別）；各機制的實驗結果還沒有。
 
 已知會需要調整的地方：
 

@@ -11,10 +11,13 @@
 - 上輪：最後一則真正提示之後的 token（input＋cache 寫入＋output，不含 cache 讀取）。
 - 淨省：瘦身省下的字元數 ÷4，扣掉外掛固定開銷（SessionStart 注入＋skills／agents 描述）÷4，標「≈」；負值照實顯示（淡色）。
 - 提醒 100k 只在 context 提醒開啟時顯示（CHUTORA_CONTEXT_REMIND=1 或 ~/.claude/chutora/remind 為 on）。
-- 每次執行把額度與 claude 區塊寫入 ~/.claude/chutora/usage.json（同內容 5 秒內不重寫）。
+- 每次執行把額度與 claude 區塊寫入 ~/.claude/chutora/usage.json（同內容 5 秒內不重寫）；額度有變時另外附加一行到 usage-log.jsonl（額度歷史）。
 - 快取（只在閒置、ctx ≥ 2 萬時）：「快取至 14:32」，剩 10 分內黃；過期後紅色「快取過期·下輪重寫≈74k」，
   提醒使用者告一段落的話先 /clear。主對話快取 1 小時（最後一次只寫 5 分鐘快取時用 5 分鐘）。
   過期狀態要靠 statusLine.refreshInterval 讓狀態列閒置時也重跑。
+- Opus 提示：閒置、模型是 Opus、ctx < 3 萬（此時換模型重寫快取很便宜）時，模型名稱後加「日常可切 Sonnet」。
+  桌面 App 的模型選單會記住上次的選擇、蓋過 settings.json 的 model，切到 Opus 後忘了切回來是常見的貴法。
+  CHUTORA_OPUS_HINT=0 可關閉。
 - 重要性（寬度不夠時後面的先丟）：額度 > ctx > 快取／待確認 > 上輪 > 淨省 > 其他。
 - ctx 用 total_input_tokens（缺時加總 current_usage），不用 used_percentage；8 萬以下綠、提醒門檻以下黃、以上紅。
 - 寬度：CHUTORA_STATUS_WIDTH 或 COLUMNS（預設 120）；放不下時依重要性丟掉後面的欄位，再截短動作描述。
@@ -23,15 +26,8 @@
 import json, os, re, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from compact import compact_point, remind_tokens
-try:
-    from compact import remind_enabled
-except ImportError:  # 舊版 compact.py
-    remind_enabled = lambda: False  # noqa: E731
-try:
-    from compact import lang
-except ImportError:  # 舊版 compact.py
-    lang = lambda: "en"  # noqa: E731
+from compact import compact_point, remind_enabled, remind_tokens  # noqa: E402
+from core.lang import lang  # noqa: E402
 try:
     import deck
 except Exception:  # 狀態列資料夾裡沒有 deck.py（舊版同步）時，只顯示閒置版
@@ -112,6 +108,16 @@ def fit(parts, keep_first, max_w):
     if width(line) > max_w:
         line = cut(ANSI.sub("", line), max_w)
     return line
+
+
+OPUS_HINT_CTX = 30000  # ctx 低於此值才提示：這時換模型（重寫快取）還便宜
+
+
+def opus_hint(model, n, zh):
+    """閒置時 model 是 Opus 且 ctx 還小 → 回傳提示文字，否則空字串。"""
+    if os.environ.get("CHUTORA_OPUS_HINT") == "0" or "opus" not in (model or "").lower() or n >= OPUS_HINT_CTX:
+        return ""
+    return f"{YELLOW}{'·日常可切 Sonnet' if zh else '·Sonnet is cheaper'}{RESET}"
 
 
 CACHE_MIN_CTX = 20000  # context 太小時重寫也便宜，不顯示
@@ -219,6 +225,8 @@ def main():
             if last:
                 claude["last_turn"] = last
             usage.update(limits=lim, claude=claude if sid else None)
+            if lim:  # 額度歷史（usage-log.jsonl），供日後用額度 % 比較做法
+                usage.log_limits(lim, (data.get("model") or {}).get("id") or model, sid)
     except Exception:
         pass
 
@@ -255,7 +263,8 @@ def main():
             parts = [(0, act)] + limit_parts + [(2, ctx)] + extra
             print(fit(parts, True, limit()))
             return
-        parts = [(6, model)] + limit_parts + [(2, f"{color}ctx {n // 1000}k{RESET}")] + cache_part(data, n, zh) + extra
+        hint = opus_hint(model, n, zh)
+        parts = [(3 if hint else 6, model + hint)] + limit_parts + [(2, f"{color}ctx {n // 1000}k{RESET}")] + cache_part(data, n, zh) + extra
         if remind_enabled():
             parts.append((8, f"{'提醒' if zh else 'remind'} {REMIND // 1000}k"))
         if compact is not None:
