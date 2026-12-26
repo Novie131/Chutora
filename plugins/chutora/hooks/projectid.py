@@ -15,8 +15,9 @@ import re
 from core.paths import conf_dir, private_dir
 
 
-def start_dir(cwd=None):
-    d = os.environ.get("CLAUDE_PROJECT_DIR") or cwd or os.getcwd()
+def start_dir(cwd=None, exact=False):
+    """exact=True：呼叫端給的 cwd 就是要的專案，不讓 CLAUDE_PROJECT_DIR 蓋掉。"""
+    d = (cwd if exact else None) or os.environ.get("CLAUDE_PROJECT_DIR") or cwd or os.getcwd()
     return os.path.abspath(os.path.expanduser(d))
 
 
@@ -66,7 +67,7 @@ def current_branch(cwd):
             g = g if os.path.isabs(g) else os.path.join(r, g)
         with open(os.path.join(g, "HEAD")) as f:
             head = f.read().strip()
-    except OSError:
+    except (OSError, ValueError):  # 含非 UTF-8 內容或 NUL
         return None
     m = re.match(r"^ref:\s*refs/heads/(.+)$", head)
     return m.group(1) if m else None
@@ -119,9 +120,9 @@ def _h(s):
     return hashlib.sha256(s.encode("utf-8")).hexdigest()[:12]
 
 
-def project_info(cwd=None):
+def project_info(cwd=None, exact=False):
     """回傳 {"id", "root", "remote"}；remote 已正規化（不含帳密），沒有就是 None。"""
-    start = start_dir(cwd)
+    start = start_dir(cwd, exact)
     root, gitdir = git_root(start)
     if root:
         url = remote_url(gitdir)
@@ -136,16 +137,16 @@ def project_id(cwd=None):
     return project_info(cwd)["id"]
 
 
-def local_id(cwd=None):
+def local_id(cwd=None, exact=False):
     """這一份本機 repo 的 id：worktree 與主資料夾相同，另外 clone 的不同。"""
-    start = start_dir(cwd)
+    start = start_dir(cwd, exact)
     root, gitdir = git_root(start)
     return _h(os.path.realpath(gitdir or root or start))
 
 
-def project_data_dir(cwd=None, create=True):
+def project_data_dir(cwd=None, create=True, exact=False):
     """~/.claude/chutora/projects/<id>/；第一次建立時寫一份 meta.json 說明這是哪個專案。"""
-    info = project_info(cwd)
+    info = project_info(cwd, exact)
     d = os.path.join(conf_dir(), "projects", info["id"])
     if create:
         private_dir(d)

@@ -13,7 +13,7 @@
   省錢 −0.05、品質 +0.05；沒有相似歷史時 +0.10；24 小時內復原過的相似情境不自動。
 沒空選（--unattended）：不可復原且有影響 → 不做、記成待辦；最高 <0.5 且不可復原 → 待辦；否則選最高者並記理由。
 
-紀錄：claude-memory/decisions.jsonl（沒有 claude-memory/ 時與 changes.jsonl 同在 auto memory 目錄）。
+紀錄：~/.claude/chutora/projects/<專案 id>/<本機 repo id>/decisions.jsonl（repo 裡帶來的同名檔不讀，免得別人替你同意）。
   {"id","ts","type","options","features","raw","probs","best","threshold","recoverable","impact","basis",
    "auto","change_id","outcome":null,...}；結果以 {"id","update":{"outcome","weight","feedback","brier","resolved_ts"}} 追加。
 
@@ -34,6 +34,7 @@ hook（說明按需帶入，平常不加 token）：
 import argparse
 import glob as globmod
 import json
+import math
 import os
 import re
 import shutil
@@ -46,7 +47,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import changes  # noqa: E402
 from core.lang import lang  # noqa: E402
-from core.paths import conf_dir  # noqa: E402
+from core.paths import conf_dir, private_dir  # noqa: E402
 from core.shell import git_parts, is_secret, resolve, rm_targets, tokenize  # noqa: E402
 from entry import hub  # noqa: E402
 
@@ -57,6 +58,7 @@ COLD_BONUS = 0.10
 BASE_THRESHOLD = {False: 0.70, True: 0.85}  # key：有沒有影響
 MODE_SHIFT = {"economy": -0.05, "balanced": 0.0, "quality": 0.05}
 UNDO_WEIGHT, UNDO_COOLDOWN = 3.0, 24 * 3600
+MAX_WEIGHT = 3.0
 CAL_MIN, CAL_K = 5, 10
 AUTO_TYPE = "auto_run"
 LEARNABLE = {"rm-in-project", "git-reset-hard", "git-clean"}
@@ -106,12 +108,26 @@ def project_dir(data=None):
     return os.path.abspath(os.environ.get("CLAUDE_PROJECT_DIR") or (data or {}).get("cwd") or os.getcwd())
 
 
-def decisions_path(pd=None, transcript=None):
-    return os.path.join(os.path.dirname(changes.changes_path(pd, transcript)), "decisions.jsonl")
+def decisions_path(pd=None, transcript=None, create=True):
+    """同意紀錄放家目錄（transcript 只為相容保留）：worktree 與主資料夾共用，另外 clone 的不共用。
+    create=False 給只讀的呼叫：doctor／status 不可以順手建資料夾。"""
+    from projectid import git_root, local_id, project_data_dir
+    pd = os.path.abspath(pd or project_dir())
+    common = git_root(pd)[1]
+    # 沒有 remote 時專案 id 看路徑：worktree 要用主資料夾的路徑算，才會和主資料夾同一份
+    main = os.path.dirname(os.path.realpath(common)) if common and os.path.basename(common) == ".git" else pd
+    d = os.path.join(project_data_dir(main, create=False, exact=True), local_id(pd, exact=True))
+    if create:
+        try:
+            project_data_dir(main, exact=True)
+            private_dir(d)
+        except OSError:
+            pass  # 建不了就讓後面的讀寫各自失敗
+    return os.path.join(d, "decisions.jsonl")
 
 
 def load_decisions(pd=None, transcript=None, path=None):
-    return changes.read(path=path or decisions_path(pd, transcript))
+    return changes.read(path=path or decisions_path(pd, transcript, create=False))
 
 
 # ------------------------------------------------------------------ 相似度、機率、校準
@@ -161,6 +177,18 @@ def mix(options, counts, prior=None, alpha=ALPHA, m=M):
     return {o: w * (max(0.0, counts.get(o, 0.0)) + alpha) / (n + k * alpha) + (1 - w) * c[o] for o in options}, n, w
 
 
+def _weight(d):
+    """紀錄的權重夾在 0～3；不是有限數字回傳 None（那筆不算）。沒寫就是 1。"""
+    w = d.get("weight")
+    if w is None:
+        return 1.0
+    try:
+        w = float(w)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return min(max(w, 0.0), MAX_WEIGHT) if math.isfinite(w) else None
+
+
 def gather(decisions, feats, options, now=None):
     """從歷史算 n_i；另外找最近一次相似的明確偏好、24 小時內的復原。"""
     now = now or time.time()
@@ -173,10 +201,9 @@ def gather(decisions, feats, options, now=None):
         s = similarity(feats, d.get("features"))
         if s < SIM_MIN:
             continue
-        try:
-            wt = float(d.get("weight") or 1.0)
-        except (TypeError, ValueError):
-            wt = 1.0
+        wt = _weight(d)
+        if wt is None:
+            continue
         counts[o] += s * wt
         t = d.get("resolved_ts") or 0
         if d.get("feedback") in ("auto", "ask", "undo") and s >= PREF_SIM:
@@ -323,13 +350,58 @@ def stats(decisions):
 
 
 # ------------------------------------------------------------------ 可復原判斷（客觀檢查）
-def _git(root, *args, timeout=10):
+def _git(root, *args, timeout=10, env=None):
     try:
-        from core.handoff import GIT_SAFE
-        r = subprocess.run(["git", *GIT_SAFE, "-C", root] + list(args), capture_output=True, text=True, timeout=timeout)
+        from core.handoff import GIT_ENV, GIT_SAFE
+        r = subprocess.run(["git", *GIT_SAFE, "-C", root] + list(args), capture_output=True, text=True, timeout=timeout,
+                           env=dict(os.environ, **GIT_ENV, **(env or {})))
         return r.returncode, r.stdout
     except Exception:
-        return 1, ""
+        return 255, ""  # 不可用 1：git config 的 1 是「查過、沒有」，逾時或輸出解不開不能算成沒有
+
+
+NO_RECURSE = ("-c", "submodule.recurse=false")
+
+
+def _repo_programs(groot, submodules=False, depth=0):
+    """repo 自己的 git 設定有沒有指定要執行的程式：filter（status／stash 會執行）、合併程式（stash apply 會執行）。
+    有、或查不出來，都當成有。LC_ALL=C：名稱含解不開的位元組時，樣式才比對得到。
+    使用者全域設定的（例如 git lfs）不算。submodules=True 連已簽出的子模組一起查：
+    實測 stash create／apply 加了 submodule.recurse=false 仍會進子模組執行它的 filter。"""
+    def found(scope):
+        return _git(groot, "config", scope, "--includes", "--name-only", "--get-regexp",
+                    r"^(filter\.|merge\..*\.driver$)", env={"LC_ALL": "C"})[0] != 1
+
+    if depth > 8 or found("--local"):
+        return True
+    code = _git(groot, "config", "--local", "--includes", "--name-only", "--get-regexp", r"^extensions\.worktreeconfig$")[0]
+    if code not in (0, 1) or (code == 0 and found("--worktree")):
+        return True
+    if not submodules:
+        return False
+    code, out = _git(groot, "ls-files", "-s", "-z")
+    if code != 0:
+        return True
+    for entry in out.split("\0"):
+        if entry.startswith("160000 "):
+            sp = os.path.join(groot, entry.split("\t", 1)[-1])
+            if os.path.lexists(os.path.join(sp, ".git")) and _repo_programs(sp, True, depth + 1):
+                return True
+    return False
+
+
+def _has_repo(path):
+    """目標自己或底下有 .git（巢狀 repo／子模組）。太大看不完也當成有。"""
+    if os.path.islink(path) or not os.path.isdir(path):
+        return os.path.basename(path).lower() == ".git"
+    seen = 0
+    for _, ds, fs in os.walk(path):
+        if any(n.lower() == ".git" for n in ds + fs):
+            return True
+        seen += len(ds) + len(fs)
+        if seen > MAX_FILES:
+            return True
+    return False
 
 
 def git_root_of(path):
@@ -370,13 +442,15 @@ def reversibility(paths, root):
         return dict(base, recoverable=False, impact=True, basis="outside project")
     regen = all(is_regen(r) for r in rels)
     base["regen"] = regen
+    if any(_has_repo(f) for f in full):
+        return dict(base, recoverable=None, impact=True, basis="needs backup")
     groot = git_root_of(root)
     if groot:
         code, out = _git(groot, "ls-files", "--", *full)
         tracked = code == 0 and bool(out.strip())
         base["tracked"] = "yes" if tracked else "no"
-        if tracked and not regen:
-            code2, dirty = _git(groot, "status", "--porcelain", "--", *full)
+        if tracked and not regen and not _repo_programs(groot):
+            code2, dirty = _git(groot, "status", "--porcelain", "--ignore-submodules=all", "--", *full)
             code3, untracked = _git(groot, "ls-files", "--others", "--", *full)
             if code2 == 0 and not dirty.strip() and code3 == 0 and not untracked.strip():
                 return dict(base, recoverable=True, impact=True, basis="git committed")
@@ -396,9 +470,9 @@ def max_bytes():
 MAX_FILES = 20000
 
 
-def restore_root(pd=None):
+def restore_root(pd=None, create=True):
     from projectid import project_data_dir
-    return os.path.join(project_data_dir(pd), "restore")
+    return os.path.join(project_data_dir(pd, create=create, exact=True), "restore")
 
 
 def _fits(paths):
@@ -425,9 +499,9 @@ def _fits(paths):
 def git_point(groot, rid, kind=None):
     """git stash create（不動工作區）存下目前未提交的修改，掛在 refs/chutora/restore/<rid> 免得被回收。"""
     code, head = _git(groot, "rev-parse", "--verify", "HEAD")
-    if code != 0 or not head.strip():
+    if code != 0 or not head.strip() or _repo_programs(groot, True):
         return None
-    code, sha = _git(groot, "stash", "create")
+    code, sha = _git(groot, *NO_RECURSE, "stash", "create")
     if code != 0:
         return None
     sha = sha.strip() or None
@@ -490,23 +564,72 @@ def load_manifest(path):
         return None
 
 
+_OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+
+
+def trusted_point(path, pd=None):
+    """紀錄裡指的復原點能不能用（undo 與 pending 共用）。紀錄檔在 repo 裡，誰都寫得進去，所以只認
+    本專案家目錄資料夾裡、內容對得上的 manifest；回傳 manifest（dir、id 改用實際位置），不合格回傳 None。"""
+    try:
+        pd = os.path.abspath(pd or project_dir())
+        if not path or os.path.islink(path):
+            return None
+        real = os.path.realpath(path)
+        if not real.startswith(os.path.join(os.path.realpath(restore_root(pd, create=False)), "")):
+            return None
+        man = load_manifest(real)
+        root = os.path.realpath(pd)
+        if not man or os.path.realpath(man["project"]) != root:
+            return None
+        allowed = [root]
+        if man.get("kind") == "config":
+            allowed.append(os.path.realpath(os.path.join(os.path.expanduser("~"), ".claude")))
+        for it in man["items"]:
+            src = it["src"]
+            if not os.path.isabs(src) or os.path.normpath(src) != src:
+                return None
+            where = os.path.join(os.path.realpath(os.path.dirname(src)), os.path.basename(src))
+            if not any(under(where, a) for a in allowed):
+                return None
+            if it["kind"] != "missing":
+                cp = it["copy"]
+                if cp in ("", ".", "..") or os.path.basename(cp) != cp or "/" in cp:
+                    return None
+        g = man.get("git")
+        if g is not None:
+            groot = git_root_of(pd)
+            if not groot or os.path.realpath(g["root"]) != os.path.realpath(groot):
+                return None
+            if not _OID.match(g["head"]) or (g.get("stash") is not None and not _OID.match(g["stash"])):
+                return None
+        d = os.path.dirname(real)
+        return dict(man, dir=d, id=os.path.basename(d))
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        return None
+
+
 def restore(man):
     """依復原點還原。現有的同名檔案先移到復原點的 replaced-<時間>/，不直接覆蓋。回傳 (成功, 訊息清單)。"""
     msgs, ok = [], True
     aside = os.path.join(man["dir"], "replaced-" + time.strftime("%Y%m%d-%H%M%S"))
     g = man.get("git")
+    if g and _repo_programs(g.get("root"), True):
+        ok, g = False, None
+        msgs.append(T("這個 repo 的 git 設定指定了 filter 或合併程式，還原 git 狀態會執行它，所以沒有動 git（要還原請自己處理）",
+                      "this repo's git config defines a filter or merge driver that restoring git state would run, so git was left untouched"))
     if g:
         groot = g.get("root")
-        cur = _git(groot, "stash", "create")[1].strip()
+        cur = _git(groot, *NO_RECURSE, "stash", "create")[1].strip()
         if cur:  # 還原前的狀態也留一份
             _git(groot, "update-ref", f"refs/chutora/restore/{man['id']}-before-undo", cur)
             msgs.append(f"before-undo: {cur[:10]}")
         if g.get("kind") == "git-reset-hard" and g.get("head"):
-            code, _ = _git(groot, "reset", "--hard", g["head"])
+            code, _ = _git(groot, *NO_RECURSE, "reset", "--hard", g["head"])
             ok = ok and code == 0
             msgs.append(f"HEAD → {g['head'][:10]}")
         if g.get("stash"):
-            code, _ = _git(groot, "stash", "apply", g["stash"])
+            # reset 之後 index 裡的子模組可能不同，套用前再查一次
+            code = 1 if _repo_programs(groot, True) else _git(groot, *NO_RECURSE, "stash", "apply", g["stash"])[0]
             ok = ok and code == 0
             msgs.append(f"stash apply {g['stash'][:10]}" + ("" if code == 0 else " FAILED"))
     for i, it in enumerate(man.get("items") or []):
@@ -541,7 +664,7 @@ def undo(cid, pd=None, transcript=None):
         return False, T(f"找不到變更 {cid}", f"change {cid} not found")
     if ch.get("user_response") == "undone":
         return False, T(f"{cid} 已經復原過了", f"{cid} was already undone")
-    man = load_manifest(ch.get("restore_point") or "")
+    man = trusted_point(ch.get("restore_point"), pd)
     if not man:
         return False, T(f"{cid} 沒有可用的復原點", f"{cid} has no usable restore point")
     ok, msgs = restore(man)
@@ -559,9 +682,14 @@ def undo(cid, pd=None, transcript=None):
 # ------------------------------------------------------------------ 通知與回饋
 def pending(pd=None, transcript=None):
     """待確認：Chutora 自動做（或代你在略過權限模式下做）、還沒回應的動作。"""
-    return [c for c in changes.read(project_dir=pd, transcript_path=transcript)
-            if c.get("action") in PENDING_ACTIONS and not c.get("user_response") and not c.get("quiet")
-            and c.get("ran") is not False]  # ran=False：hook 放行了但沒真的執行（例如被 settings 的 deny 規則擋下）
+    items = [c for c in changes.read(project_dir=pd, transcript_path=transcript)
+             if c.get("action") in PENDING_ACTIONS and not c.get("user_response") and not c.get("quiet")
+             and c.get("ran") is not False]  # ran=False：hook 放行了但沒真的執行（例如被 settings 的 deny 規則擋下）
+    if not items:
+        return items
+    # 紀錄檔在 repo 裡：只列家目錄同意紀錄有記到的，或復原點合格的
+    known = {d.get("change_id") for d in load_decisions(pd, transcript) if isinstance(d.get("change_id"), str)}
+    return [c for c in items if str(c.get("id")) in known or trusted_point(c.get("restore_point"), pd)]
 
 
 def _summ(c, n=60):
@@ -705,7 +833,7 @@ def list_changes(n=10, pd=None, transcript=None):
 def _real(p):
     try:
         return os.path.realpath(p)
-    except OSError:
+    except (OSError, ValueError):
         return p
 
 
@@ -725,27 +853,62 @@ def _features(category, action, rels, root, cwd, tracked):
 
 
 def _clean_list(cwd, args):
-    """git clean 會刪掉哪些檔案：用同樣的選項跑 git clean -n。"""
-    flags = []
-    for x in args:
-        if x in ("-f", "--force", "-i", "--interactive", "-q", "--quiet"):
-            continue
-        if re.match(r"^-[a-zA-Z]+$", x):
-            x = "-" + x[1:].replace("f", "").replace("i", "").replace("q", "")
-            if x == "-":
-                continue
-        flags.append(x)
-    code, out = _git(cwd, "clean", "-n", *flags)
+    """git clean 會刪掉哪些檔案：用同樣的選項跑 git clean -n。只接受認得的選項（-n 蓋不過 --no-dry-run），
+    輸出有看不懂的地方、清單裡的路徑不存在，一律回 None。"""
+    flags, paths, i = [], [], 0
+    while i < len(args):
+        x = args[i]
+        i += 1
+        if x == "--":
+            paths += args[i:]
+            break
+        if x == "-e" and i < len(args):
+            flags.append("--exclude=" + args[i])
+            i += 1
+        elif x.startswith("--exclude="):
+            flags.append(x)
+        elif x == "--force":
+            flags.append("-f")  # 保留次數：-ff 才會列出巢狀 repo
+        elif re.match(r"^-[fdxXq]+$", x):
+            flags += ["-" + c for c in x[1:] if c != "q"]
+        elif x.startswith("-") and x != "--quiet":
+            return None
+        elif x != "--quiet":
+            paths.append(x)
+    code, out = _git(cwd, "-c", "core.quotePath=false", "clean", "-n", *flags, "--", *paths, env={"LC_ALL": "C"})
     if code != 0:
         return None
-    return [os.path.normpath(os.path.join(cwd, m.group(1))) for m in
-            (re.match(r"^Would remove (.+?)/?$", ln) for ln in out.splitlines()) if m]
+    found = []
+    for ln in out.split("\n"):
+        if not ln or ln.startswith("Would skip repository "):  # git 不會刪，不用備份
+            continue
+        m = re.match(r"^Would remove (.+?)/?$", ln)
+        if not m or m.group(1).startswith('"'):
+            return None
+        p = os.path.normpath(os.path.join(cwd, m.group(1)))
+        if not os.path.lexists(p):
+            return None
+        found.append(p)
+    return found
+
+
+_QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.", re.S)
+_PLAIN = re.compile(r"[\w \t./:@%+,\-'\"&~]*\Z")
+
+
+def _plain_command(cmd, rev_args):
+    """自動放行只認這種寫法：一般字元、引號、&&。~ 只准出現在 git reset 的版本裡、接在英數字後面（HEAD~1）。"""
+    s = cmd.strip(" \t\n")
+    if not _PLAIN.match(s) or "&" in s.replace("&&", " "):
+        return False
+    return s.count("~") == sum(len(re.findall(r"(?<=[A-Za-z0-9])~", a)) for a in rev_args)
 
 
 def classify(data, hits=None):
     """這個 Bash 呼叫是不是可以學的類型？回傳候選 dict 或 None。
     只接受「整段指令就只有這件事」：rm／rmdir／unlink 專案內的路徑（可加 cd），或單獨一個 git reset --hard／git clean；
-    有管線、重導向、$(...)、反引號、變數、其他指令或 sudo 之類前綴，一律不算（避免連帶放行別的東西）。"""
+    有管線、重導向、$(...)、反引號、變數、其他指令或 sudo 之類前綴，一律不算（避免連帶放行別的東西）。
+    回傳的 strict：只有 True 才可以自動放行或學習；False 只用來在略過權限模式下先建復原點。"""
     cmd = (data.get("tool_input") or {}).get("command")
     if not isinstance(cmd, str) or not cmd.strip() or "`" in cmd or "$" in cmd or "\n" in cmd.strip():
         return None
@@ -759,19 +922,20 @@ def classify(data, hits=None):
         segs = tokenize(cmd)
     except Exception:
         return None
-    work = []
+    work, moved = [], False
     for s in segs or []:
         a = s.argv
         if s.redirs or not a:
             return None
         if a[0] == "cd" and len(a) == 2:
             full, unres, globbed = resolve(a[1], cwd)
-            if unres or globbed or not under(_real(full), rroot):
+            if unres or globbed or not os.path.isdir(full) or not under(_real(full), rroot):
                 return None
-            cwd = full
+            cwd, moved = full, True
             continue
         work.append(a)
-    if not work:
+    # cd 在子殼層、管線、背景或 || 前面時，後面實際在哪個目錄判斷不出來
+    if not work or (moved and re.search(r"[()|]|(?<!&)&(?!&)", _QUOTED.sub("q", cmd))):
         return None
     if hits:
         a = work[0]
@@ -782,13 +946,14 @@ def classify(data, hits=None):
             return None
         if sub == "reset" and "--hard" in args and "git-reset-hard" in rules:
             return {"category": "git-reset-hard", "paths": [], "git": True, "impact": True, "basis": "git stash create",
+                    "strict": _plain_command(cmd, [x for x in args if not x.startswith("-")]),
                     "summary": cmd, "features": _features("git-reset-hard", "git reset --hard", [], root, cwd, "yes")}
         if sub == "clean" and "git-clean" in rules:
             paths = _clean_list(cwd, args)
             if paths is None or any(not under(_real(p), rroot) or _real(p) == rroot for p in paths):
                 return None
             rels = [os.path.relpath(_real(p), rroot) for p in paths]
-            return {"category": "git-clean", "paths": paths, "git": False,
+            return {"category": "git-clean", "paths": paths, "git": False, "strict": _plain_command(cmd, []),
                     "impact": not (rels and all(is_regen(r) for r in rels)), "basis": "snapshot untracked",
                     "summary": cmd, "features": _features("git-clean", "git clean", rels, root, cwd, "no")}
         return None
@@ -811,7 +976,7 @@ def classify(data, hits=None):
             if not (under(c, root) or under(c, rroot)) or c in (root, rroot):
                 return None
         rel = os.path.relpath(_real(f), rroot)
-        if rel.split(os.sep)[0] == ".git" or is_secret(f):
+        if rel.split(os.sep)[0].lower() == ".git" or is_secret(f):
             return None
         rels.append(rel)
     rv = reversibility(rels, rroot) if rels else {"recoverable": True, "impact": False, "basis": "nothing to delete",
@@ -819,6 +984,7 @@ def classify(data, hits=None):
     if rv["recoverable"] is False:
         return None
     return {"category": "rm-in-project", "paths": targets, "git": False, "impact": rv["impact"], "basis": rv["basis"],
+            "strict": _plain_command(cmd, []),
             "summary": cmd, "features": _features("rm-in-project", "rm -r" if rec else "rm", rels, root, cwd,
                                                   rv.get("tracked", "nogit"))}
 
@@ -881,10 +1047,12 @@ def pretool(data, hits=None):
     cat = cand["category"]
 
     def restore_point():
+        if not cand["git"] and not any(os.path.lexists(p) for p in cand["paths"]):
+            return None  # 沒有東西可備份：不能說已建復原點
         man = snapshot(cand["paths"], pd, git=cand["git"], kind=cat, label=cand["summary"][:120])
         return os.path.join(man["dir"], "manifest.json") if man else None
 
-    if res["action"] == "auto" and res["best"] == "auto":
+    if cand["strict"] and res["action"] == "auto" and res["best"] == "auto":
         rp = restore_point()
         if rp:  # 備份成功才自動
             cid = changes.record("auto_allow", summary, restore_point=rp, notified=True, source="decide",
@@ -919,7 +1087,7 @@ def pretool(data, hits=None):
             return _hook(ctx=T(f"Chutora：略過權限模式下會直接執行 `{cand['summary'][:80]}`，已先建復原點（變更 {cid}）。在這次回覆最後附一行：「Chutora 已建復原點：{cand['summary'][:60]} — {hub()} ok {cid} auto｜ask，或 {hub()} undo {cid}」。",
                                f"Chutora: in bypass-permissions mode `{cand['summary'][:80]}` runs without a prompt, so a restore point was saved first (change {cid}). End this reply with one line: \"Chutora saved a restore point: {cand['summary'][:60]} — {hub()} ok {cid} auto|ask, or {hub()} undo {cid}\"."))
         return None
-    if res["cold"]:  # 第一次遇到：使用者允許執行後，問要不要以後自動
+    if res["cold"] and cand["strict"]:  # 第一次遇到：使用者允許執行後，問要不要以後自動
         _remember(data, {"summary": summary, "category": cat, "res": res, "session": data.get("session_id"),
                          "pd": pd, "tp": tp})
     return None
@@ -931,7 +1099,7 @@ def note_ask(data, hits, change_id):
         if not engine_enabled() or not change_id or data.get("tool_name") != "Bash":
             return ""
         cand = classify(data, hits)
-        if not cand:
+        if not cand or not cand["strict"]:
             return ""
         pd, tp = project_dir(data), data.get("transcript_path")
         dpath = decisions_path(pd, tp)

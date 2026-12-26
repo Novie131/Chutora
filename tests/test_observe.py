@@ -395,7 +395,7 @@ class ChangesSafeTest(unittest.TestCase):
         self.mem.mkdir()
         victim = self.out / "victim"
         victim.write_text("keep\n")
-        (self.mem / "decisions.jsonl").symlink_to(victim)
+        Path(decide.decisions_path(str(self.proj))).symlink_to(victim)
         self.assertIsNone(decide.record_decision({"type": "t"}, pd=str(self.proj)))
         self.assertEqual(victim.read_text(), "keep\n")
 

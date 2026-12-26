@@ -4,6 +4,7 @@
   f = Facts(); f.prompt("使用者說的話"); f.touched("a.py"); f.failed("pytest -q", "錯誤輸出"); f.todos = [{"content": …, "status": …}]
 去重、只留最近幾筆、認出「使用者在糾正」、截斷、遮罩都在這裡做，讀取程式不用管。
 """
+import os
 import subprocess
 import time
 
@@ -20,6 +21,8 @@ FAIL_CHARS = 120
 CORRECTIONS_MAX = 3
 # 跑 git 時一律帶上：不可信 repo 的設定不能讓 git 幫它執行程式。放在 git 之後、子指令之前
 GIT_SAFE = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false")
+# 缺物件時 git 會自動抓取、執行 repo 指定的程式；hook 用不到網路，一律不准
+GIT_ENV = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 MARKS = {"completed": "[x]", "in_progress": "[~]"}
 LABELS = {
     "zh": dict(title="自動交接快照", note="（腳本自動產生，不經模型；詳細的交接筆記在 handoff.md）", branch="分支",
@@ -68,7 +71,7 @@ class Facts:
 def git(args, cwd):
     try:
         r = subprocess.run(["git", *GIT_SAFE, "-C", cwd] + args, capture_output=True, text=True, timeout=3,
-                           stdin=subprocess.DEVNULL)
+                           stdin=subprocess.DEVNULL, env=dict(os.environ, **GIT_ENV))
         return r.stdout.strip() if r.returncode == 0 else ""
     except Exception:
         return ""

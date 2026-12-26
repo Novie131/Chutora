@@ -151,7 +151,7 @@ Misunderstanding the task and redoing it is the biggest token waste of all. A li
 | `research` | delegated / command | Looks up official docs, API usage, version differences and other facts that may have changed; answers cite sources and official material is saved to `web/` |
 | `harvester` (Sonnet) | only when you explicitly ask | Mines past conversation transcripts into knowledge-base notes. Costly; run occasionally |
 | micro-skills | built-in template | A convention in the `MEMORY.md` template and delegation guide: record a project's fixed commands and facts as short, condition-triggered memories, read only when needed |
-| Change log (experimental) | auto | `claude-memory/changes.jsonl` records what was done, where the restore point is, whether you were told and how you responded; written by the danger guard and the decision engine; decisions themselves go in `claude-memory/decisions.jsonl` |
+| Change log (experimental) | auto | `claude-memory/changes.jsonl` records what was done, where the restore point is, whether you were told and how you responded; written by the danger guard and the decision engine; decisions themselves go in `~/.claude/chutora/projects/<project id>/<local repo id>/decisions.jsonl` in your home folder |
 | Memory identity (experimental) | on new writes | New memory files start with an id, created and last-used times, confidence, source, the files they rely on with fingerprints, version, what they supersede and a status; existing memory files are never rewritten. Format in the [advanced guide](docs/advanced.en.md#memory) |
 
 ### 7. Analysis quality and security
