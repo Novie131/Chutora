@@ -6,12 +6,21 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: "3.x"
+          # 外掛要相容 3.8；官方的 3.8 只提供到 ubuntu-24.04，不能用 ubuntu-latest
+          - os: ubuntu-24.04
+            python: "3.8"
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.x"
+          python-version: ${{ matrix.python }}
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
