@@ -11,7 +11,8 @@
 #
 # 「安裝後零手動」：尚未跑過 route-setup（沒有標記檔）且提示顯示不到 3 次時，輸出 JSON，
 # 用 systemMessage 給使用者一句提示，原本的全部文字放進 additionalContext；否則照舊輸出純文字。
-MEM="${CLAUDE_PROJECT_DIR:-$PWD}/claude-memory"
+PROJ="${CLAUDE_PROJECT_DIR:-$PWD}"
+MEM="$PROJ/claude-memory"
 HERE=$(dirname "$0")
 STATE="${CLAUDE_PLUGIN_DATA:-$HOME/.claude/hooks}"
 DONE="$STATE/.route-setup-done"
@@ -102,8 +103,32 @@ json_field() {
     }' 2>/dev/null
 }
 
+# claude-memory/ 可能來自不可信的 repo：實際位置要在專案之內才用，裡面的捷徑檔一律不讀
+mem_inside() {
+  [ -d "$MEM" ] || return 1
+  root=$(CDPATH= cd -P -- "$PROJ" 2>/dev/null && pwd -P) || return 1
+  real=$(CDPATH= cd -P -- "$MEM" 2>/dev/null && pwd -P) || return 1
+  case "$real" in "${root%/}"/*) return 0 ;; esac
+  return 1
+}
+MEM_OK=0
+mem_inside && MEM_OK=1
+usable() { [ "$MEM_OK" = 1 ] && [ -f "$MEM/$1" ] && [ ! -L "$MEM/$1" ]; }
+
+# 有略過的捷徑就說一聲；不印目標路徑
+skipped_note() {
+  [ "$MEM_OK" = 1 ] || return 0
+  s=""
+  for n in MEMORY.md handoff.md handoff-auto.md; do
+    [ -L "$MEM/$n" ] && s="${s:+$s, }$n"
+  done
+  [ -n "$s" ] || return 0
+  if [ "$L" = en ]; then printf '\n(Skipped in claude-memory/: %s. It is a symlink, and Chutora does not read symlinks.)\n' "$s"
+  else printf '\n（已略過 claude-memory/ 的 %s：它是捷徑，Chutora 不讀捷徑。）\n' "$s"; fi
+}
+
 AUTO_HANDOFF=""
-if [ ! -d "$MEM" ]; then
+if [ "$MEM_OK" != 1 ]; then
   tp=$(json_field transcript_path)
   if [ -n "$tp" ]; then
     case "$tp" in
@@ -149,11 +174,11 @@ body() {
   fi
   if [ "$L" = en ]; then H_IDX='Memory index'; H_HO='Handoff note left by the previous conversation'
   else H_IDX='記憶索引'; H_HO='上一個對話留下的交接筆記'; fi
-  if [ -f "$MEM/MEMORY.md" ]; then
+  if usable MEMORY.md; then
     printf '\n# %s（%s/MEMORY.md）\n\n%s\n\n' "$H_IDX" "$MEM" "$NOTE"
     strip "$MEM/MEMORY.md" 120 "$MEMORY_MAX_BYTES"
   fi
-  if [ -f "$MEM/handoff.md" ]; then
+  if usable handoff.md; then
     printf '\n# %s（%s/handoff.md）\n\n%s\n\n' "$H_HO" "$MEM" "$NOTE"
     strip "$MEM/handoff.md" 80 "$HANDOFF_MAX_BYTES" "$(ho_cut "$MEM/handoff.md")"
   elif [ -n "$AUTO_HANDOFF" ]; then
@@ -161,6 +186,7 @@ body() {
     strip "$AUTO_HANDOFF" 80 "$HANDOFF_MAX_BYTES" "$(ho_cut "$AUTO_HANDOFF")"
   fi
   snapshot_pointer
+  skipped_note
   cowork_hint
 }
 
@@ -168,13 +194,14 @@ body() {
 # claude-memory/ 裡的 handoff-auto.md 直接找；沒有 claude-memory/ 時問 snapshot.py（專案 id 要靠它算）。
 snapshot_pointer() {
   f=""
-  [ -f "$MEM/handoff-auto.md" ] && f="$MEM/handoff-auto.md"
+  usable handoff-auto.md && f="$MEM/handoff-auto.md"
   if [ -z "$f" ] && [ -f "$HERE/snapshot.py" ]; then
     f=$(sh "$HERE/run-python.sh" "$HERE/snapshot.py" --path </dev/null 2>/dev/null | head -n 1)
-    [ -f "$f" ] || f=""
+    { [ -f "$f" ] && [ ! -L "$f" ]; } || f=""
   fi
   [ -n "$f" ] || return 0
-  t=$(head -n 1 "$f" 2>/dev/null | sed -n 's/^<!-- time: \(.*\) -->.*$/\1/p')
+  # 檔案內容不可信：只看前 200 bytes，時間欄只收固定格式
+  t=$(head -c 200 "$f" 2>/dev/null | LC_ALL=C sed -n '1s/^<!-- time: \([0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\} [0-9]\{2\}:[0-9]\{2\}\) -->.*$/\1/p')
   [ -n "$t" ] || return 0
   if [ "$L" = en ]; then printf '\nAuto handoff snapshot: %s (%s)\n' "$f" "$t"
   else printf '\n自動交接快照：%s（%s）\n' "$f" "$t"; fi

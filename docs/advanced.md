@@ -95,7 +95,7 @@ macOS 從 Dock 或 VS Code 啟動時，常常沒有設定 `LANG`。看到英文�
 - **何時處理**：只處理成功的 Bash 指令，而且輸出超過門檻才動。門檻依模式：省錢 3000 字元或 80 行、平衡 4000 字元或 120 行、品質 8000 字元或 250 行。不認得的指令門檻加倍、保留更多。
 - **怎麼瘦**：去掉色碼與 `\r` 進度覆寫，收斂進度列與重複行，保留開頭與結尾各數十行；含 error、fail、exception、traceback、warning、assert 等關鍵字的行一定保留，連同前後 2 行；測試結果、安裝摘要這類摘要行也保留。逐項列出的「這一項通過」（`... ok`、`PASSED` 這類每項一行的輸出）不算摘要，中段會略過；失敗與略過的項目照樣保留。瘦身省不到兩成就不動。
 - **絕不動**：讀檔類指令（`cat`、`head`、`tail`、`sed`、`grep`、`ls`…）、`git diff`／`show`／`log`／`status`、已經自己接了 `| head`、`| grep` 的指令、`python -c`、JSON 輸出（`[INFO] …` 這類日誌標籤不算 JSON）、背景指令、Claude Code 自己已經另存的超大輸出。失敗的指令走 PostToolUseFailure，那裡不能改寫輸出，所以錯誤輸出一律完整保留。
-- **原文一定留著**：存到 `~/.claude/chutora/raw/<tool_use_id>.log`（保留最近 50 份），瘦身後的輸出最後一行會寫明路徑，Claude 需要被略過的內容時會用 Read 讀回來。
+- **原文一定留著**：存到 `~/.claude/chutora/raw/<tool_use_id>.log`（保留最近 50 份，只限你本人的帳號讀取），瘦身後的輸出最後一行會寫明路徑，Claude 需要被略過的內容時會用 Read 讀回來。
 - **開關**：`/chutora trim off`（寫入 `~/.claude/chutora/trim`）或環境變數 `CHUTORA_TRIM=0`；`/chutora trim on` 改回。
 - **省了多少**：累計瘦身掉的字元數記在 `~/.claude/chutora/trim-stats.json`，`/chutora` 與每週回顧會換算成 token 顯示。換算用「字元數÷4」，是估算。
 
@@ -232,7 +232,7 @@ Cowork 的 `device_bash`（使用者電腦上的 shell）也會去重：指令�
 
 - **提醒預設開啟**：UserPromptSubmit 在 context 超過 10 萬 token 時提醒一次，之後每多 4 萬再提醒，門檻可用 `CONTEXT_REMIND_TOKENS` 調整；沒跨門檻時不注入任何東西（回測 69 個真實對話：到 10 萬就換新對話，比撐到自動壓縮省 8～15%）。不要的話設 `CHUTORA_CONTEXT_REMIND=0`，或在 `~/.claude/chutora/remind` 寫 `off`。
 - 恢復提醒後，Claude 用 handoff skill 把現況寫進 `handoff.md`（目前任務 / 已完成 / 下一步 / 未決問題）。有設 `autoCompactWindow` 時，提醒只告訴你約多少 k 會自動壓縮、壓縮後會帶回交接筆記；沒設才給可複製的指令。
-- **自動交接快照**：PreCompact 與 SessionEnd 由純腳本（不用 AI）寫 `handoff-auto.md`（專案有 `claude-memory/` 就放那裡，否則放 `~/.claude/chutora/handoff/<project-id>.md`）：時間、分支與最近 3 個 commit、最近 5 則提示（各截 200 字並遮蔽敏感內容）、你糾正過的話、試過但失敗的做法、碰過的檔案、最新待辦。不會動你的 `handoff.md`；SessionStart 只帶一行指標，需要時再讀。
+- **自動交接快照**：PreCompact 與 SessionEnd 由純腳本（不用 AI）寫 `handoff-auto.md`（專案有 `claude-memory/` 就放那裡，否則放 `~/.claude/chutora/handoff/<project-id>-<local-id>.md`，同一個遠端的不同 clone 各存各的）：時間、分支與最近 3 個 commit、最近 5 則提示（各截 200 字並遮蔽敏感內容）、你糾正過的話、試過但失敗的做法、碰過的檔案、最新待辦。不會動你的 `handoff.md`；SessionStart 只帶一行指標，需要時再讀。
 - 每次壓縮、`/clear`、新 session 開始時，SessionStart hook 自動帶入 `handoff.md`：專案有 `claude-memory/` 就用它，否則用 transcript 旁 auto memory 目錄的 `handoff.md`（Claude Code 只會自動帶入 auto memory 的 MEMORY.md 索引，不會帶 handoff.md）。
 
 建議在 `~/.claude/settings.json` 把自動壓縮當保險（plugin 不能代設，`/chutora:route-setup` 會幫你安全地寫入）：
@@ -292,6 +292,8 @@ agent-board 的設定（plugin 的 userConfig，預設都開）：`autoOpen` 子
 ```
 
 沒有 `claude-memory/` 時，記憶退回 Claude Code 自己的 auto memory，一樣可用；`claude-memory/` 是進階選項，好處是可以進 git、跨環境共用。
+
+快照、`changes.jsonl`、`decisions.jsonl` 這些自動產生的檔可能含對話內容：第一次寫入前，若 `claude-memory/` 裡沒有 `.gitignore`，會自動建立一份，只忽略自動產生的檔（已經有就不動）。`claude-memory` 是指到專案外的捷徑時不使用；裡面的 `MEMORY.md`、`handoff.md`、`handoff-auto.md` 是捷徑時，開場不讀。
 
 `MEMORY.md` **只放觸發條件，知識本體放主題檔**。這讓成本跟「這次用得到多少」成正比，而不是「總共記得多少」：知識可以無限成長，每次啟動的固定成本不變。索引寫成條件，不是主題：
 

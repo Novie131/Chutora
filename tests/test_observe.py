@@ -359,5 +359,170 @@ class ChangesTest(unittest.TestCase):
         self.assertEqual([x["id"] for x in changes.read(project_dir=str(self.proj))], ["a"])
 
 
+class ChangesSafeTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name).resolve()
+        self.proj = self.tmp / "proj"
+        self.proj.mkdir()
+        self.out = self.tmp / "outside"
+        self.out.mkdir()
+        self.mem = self.proj / "claude-memory"
+        old = os.environ.get("HOME")
+        os.environ["HOME"] = str(self.tmp / "home")
+        self.addCleanup(os.environ.__setitem__, "HOME", old)
+
+    def test_folder_pointing_outside_falls_back(self):
+        self.mem.symlink_to(self.out)
+        changes.record("x", "y", project_dir=str(self.proj))
+        self.assertEqual(os.listdir(self.out), [])
+        self.assertTrue(changes.changes_path(str(self.proj)).startswith(str(self.tmp / "home")))
+        self.assertEqual(len(changes.read(project_dir=str(self.proj))), 1)
+
+    def test_symlinked_log_is_not_followed(self):
+        self.mem.mkdir()
+        victim = self.out / "victim"
+        victim.write_text('{"id": "outside"}\n')
+        (self.mem / "changes.jsonl").symlink_to(victim)
+        self.assertIsNotNone(changes.record("x", "y", project_dir=str(self.proj)))
+        self.assertEqual(victim.read_text(), '{"id": "outside"}\n')
+        self.assertNotIn("outside", [x["id"] for x in changes.read(project_dir=str(self.proj))])
+        self.assertEqual(changes.read(path=str(self.mem / "changes.jsonl")), [])
+
+    def test_symlinked_decisions_refused(self):
+        import decide
+        self.mem.mkdir()
+        victim = self.out / "victim"
+        victim.write_text("keep\n")
+        (self.mem / "decisions.jsonl").symlink_to(victim)
+        self.assertIsNone(decide.record_decision({"type": "t"}, pd=str(self.proj)))
+        self.assertEqual(victim.read_text(), "keep\n")
+
+    def test_record_adds_gitignore(self):
+        self.mem.mkdir()
+        changes.record("x", "y", project_dir=str(self.proj))
+        self.assertIn("changes.jsonl", (self.mem / ".gitignore").read_text(encoding="utf-8").splitlines())
+
+
+class LocalIdTest(unittest.TestCase):
+    def test_worktree_shares_clone_differs(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            main, other = root / "main", root / "other"
+            for p in (main, other):
+                subprocess.run(["git", "init", "-q", str(p)], check=True)
+            wt_git = main / ".git" / "worktrees" / "w"
+            wt_git.mkdir(parents=True)
+            (wt_git / "commondir").write_text("../..\n")
+            wt = root / "w"
+            wt.mkdir()
+            (wt / ".git").write_text(f"gitdir: {wt_git}\n")
+            old = os.environ.pop("CLAUDE_PROJECT_DIR", None)
+            if old is not None:
+                self.addCleanup(os.environ.__setitem__, "CLAUDE_PROJECT_DIR", old)
+            self.assertEqual(projectid.local_id(str(wt)), projectid.local_id(str(main)))
+            self.assertNotEqual(projectid.local_id(str(other)), projectid.local_id(str(main)))
+
+    @unittest.skipIf(os.name == "nt", "POSIX 權限")
+    def test_project_data_dir_is_private(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = os.environ.get("HOME")
+            os.environ["HOME"] = d
+            self.addCleanup(os.environ.__setitem__, "HOME", old)
+            p = projectid.project_data_dir(d)
+            os.chmod(p, 0o755)
+            projectid.project_data_dir(d)
+            self.assertEqual(os.stat(p).st_mode & 0o777, 0o700)
+
+
+Q = "Q" * 24
+
+
+class RedactMoreTest(unittest.TestCase):
+    def gone(self, text, secret=Q):
+        out = redact(text)
+        self.assertNotIn(secret, out, text)
+        self.assertIn("[REDACTED]", out)
+        return out
+
+    def test_secret_key(self):
+        self.gone("SECRET_KEY=" + Q)
+
+    def test_db_pass(self):
+        self.gone("DB_PASS=" + Q)
+
+    def test_password_flags(self):
+        for f in ("--password", "--token", "--secret", "--api-key"):
+            self.assertEqual(redact(f"tool {f} {Q} --x"), f"tool {f} [REDACTED] --x")
+        self.gone('tool --password "two words" x', "words")
+
+    def test_mysql_dash_p(self):
+        for c in ("mysql", "mysqldump", "mysqladmin", "mariadb"):
+            self.gone(f"{c} -u root -p{Q} db")
+        self.gone(f"mysql -e 'select 1; select 2' -p{Q}")
+        self.gone(f'bash -c "mysql -p{Q} db"')
+        self.gone(f"mysql -p'{Q};x' db", "x'")
+
+    def test_curl_user(self):
+        for c in (f"curl -u bob:{Q} https://h", f"curl --user bob:{Q} https://h", f"curl --user=bob:{Q} h",
+                  f"curl -s -u 'bob:{Q}' h", f"wget --user bob:{Q} h"):
+            self.assertIn("bob:[REDACTED]", self.gone(c))
+
+    def test_token_in_url(self):
+        self.gone(f"git clone https://{Q}@github.com/a/b")
+
+    def test_slack_webhook(self):
+        self.gone("https://hooks.slack.com/services/T00000000/B00000000/" + Q)
+
+    def test_hugging_face(self):
+        self.gone("x hf_" + Q)
+
+    def test_sendgrid(self):
+        self.gone("SG." + Q + "." + Q)
+
+    def test_account_key(self):
+        self.gone(f"DefaultEndpointsProtocol=https;AccountName=a;AccountKey={Q}==;EndpointSuffix=x")
+
+    def test_cookie(self):
+        out = self.gone(f"curl -H 'Cookie: sid={Q}; csrf=ZZZZZZZZ' h")
+        self.assertNotIn("ZZZZ", out)
+        self.assertIn("' h", out)
+        self.gone(f'Cookie: a="x y"; b={Q}')
+
+    def test_authorization_token(self):
+        self.gone("curl -H 'Authorization: token " + Q + "' h")
+
+    def test_quoted_password(self):
+        out = self.gone('password="two words" next', "words")
+        self.assertIn('" next', out)
+        self.gone("password='two words'", "words")
+
+    def test_not_masked(self):
+        for c in ("docker run -u 1000:1000 img", "ssh://git@github.com/a/b", "https://bob@example.com",
+                  "token_count=74000", "token_limit: 183000", "docker login --password-stdin",
+                  "mysql -p dbname", "tests pass: 7100", "git push -u origin main",
+                  "curl h && git push -u origin main", "mysql db && mkdir -p dir", 'grep -n "password=" app.py'):
+            self.assertEqual(redact(c), c)
+
+    def test_short_leaves_no_half_key(self):
+        key = "ghp_" + "Q" * 36
+        self.assertNotIn("QQQQ", short(" " * 1020 + key, 160))
+        self.assertNotIn("QQQQ", short(" " * (200000 - 20) + key, 160))
+        self.assertNotIn("QQQQ", short("password=" + "x" * 900 + " " + "y" * 120 + " " + key, 160))
+
+    def test_linear_time(self):
+        import time
+        n = 200000
+        for name, text in (("dash", "-" * n), ("a=", "a=" * (n // 2)), ("space", " " * n),
+                           ("mysql", "mysql " + "a" * n), ("curl", "curl " + "a" * n),
+                           ("mysql*", "mysql " * (n // 6)), ("curl -u", "curl -u " * (n // 8)),
+                           ("cookie", "cookie:" * (n // 7)), ("flag", "--password " * (n // 11)),
+                           ("quote", "password=\"" * (n // 10)), ("mysql space", "mysql -u" + " " * n)):
+            t = time.time()
+            redact(text)
+            self.assertLess(time.time() - t, 2, name)
+
+
 if __name__ == "__main__":
     unittest.main()

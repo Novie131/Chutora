@@ -325,7 +325,8 @@ def stats(decisions):
 # ------------------------------------------------------------------ 可復原判斷（客觀檢查）
 def _git(root, *args, timeout=10):
     try:
-        r = subprocess.run(["git", "-C", root] + list(args), capture_output=True, text=True, timeout=timeout)
+        from core.handoff import GIT_SAFE
+        r = subprocess.run(["git", *GIT_SAFE, "-C", root] + list(args), capture_output=True, text=True, timeout=timeout)
         return r.returncode, r.stdout
     except Exception:
         return 1, ""

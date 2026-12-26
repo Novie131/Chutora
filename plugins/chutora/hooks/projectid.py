@@ -12,7 +12,7 @@ import hashlib
 import os
 import re
 
-from core.paths import conf_dir
+from core.paths import conf_dir, private_dir
 
 
 def start_dir(cwd=None):
@@ -136,12 +136,19 @@ def project_id(cwd=None):
     return project_info(cwd)["id"]
 
 
+def local_id(cwd=None):
+    """這一份本機 repo 的 id：worktree 與主資料夾相同，另外 clone 的不同。"""
+    start = start_dir(cwd)
+    root, gitdir = git_root(start)
+    return _h(os.path.realpath(gitdir or root or start))
+
+
 def project_data_dir(cwd=None, create=True):
     """~/.claude/chutora/projects/<id>/；第一次建立時寫一份 meta.json 說明這是哪個專案。"""
     info = project_info(cwd)
     d = os.path.join(conf_dir(), "projects", info["id"])
     if create:
-        os.makedirs(d, exist_ok=True)
+        private_dir(d)
         meta = os.path.join(d, "meta.json")
         if not os.path.exists(meta):
             try:

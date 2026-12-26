@@ -2,7 +2,7 @@
 """PreCompact／SessionEnd hook：純腳本寫「自動交接快照」，不用模型、不輸出任何東西給模型、永遠 exit 0。
 
 這裡只負責讀 Claude Code 的對話紀錄與決定寫到哪；筆記長什麼樣子、去重、截斷、遮罩在 core/handoff.py。
-寫到哪：專案有 claude-memory/ → claude-memory/handoff-auto.md；否則 ~/.claude/chutora/handoff/<專案id>.md。
+寫到哪：專案有 claude-memory/ → claude-memory/handoff-auto.md；否則 ~/.claude/chutora/handoff/<專案id>-<本機id>.md。
 不動 handoff.md（那是模型／使用者寫的）。第一行是 `<!-- time: YYYY-MM-DD HH:MM -->`，SessionStart 靠它帶一行指標。
 內容：時間、分支與最近 3 個 commit、最近 5 則使用者提示（各截 200 字）、使用者糾正過、試過但失敗、碰過的檔案、最新待辦。
 沒有任何使用者提示（空對話）時不寫，免得蓋掉上一份有用的快照。
@@ -14,7 +14,7 @@ import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from core import handoff  # noqa: E402
 from core.lang import lang  # noqa: E402
-from core.paths import conf_dir  # noqa: E402
+from core.paths import conf_dir, ignore_generated, memory_dir, private_dir  # noqa: E402
 
 EDIT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 
@@ -27,13 +27,14 @@ def snapshot_path(data, create=False):
     """快照要放的路徑。"""
     import projectid
     pd = project_dir(data)
-    mem = os.path.join(pd, "claude-memory")
-    if os.path.isdir(mem):
+    mem = memory_dir(pd)
+    if mem:
         return os.path.join(mem, "handoff-auto.md")
     d = os.path.join(conf_dir(), "handoff")
     if create:
-        os.makedirs(d, exist_ok=True)
-    return os.path.join(d, projectid.project_id(pd) + ".md")
+        private_dir(d)
+    # 同一個遠端的不同 clone 有相同的專案 id，再加本機 id 才不會互相覆蓋
+    return os.path.join(d, "%s-%s.md" % (projectid.project_id(pd), projectid.local_id(pd)))
 
 
 def _result_text(c):
@@ -97,6 +98,9 @@ def write(data, now=None):
     if not facts.prompts:
         return None
     p = snapshot_path(data, create=True)
+    mem = memory_dir(root)
+    if mem:
+        ignore_generated(mem)
     handoff.write(p, handoff.render(facts, root, lang(), now))
     return p
 
@@ -105,7 +109,7 @@ def main():
     try:
         if "--path" in sys.argv[1:]:
             p = snapshot_path({})
-            if os.path.isfile(p):
+            if os.path.isfile(p) and not os.path.islink(p):
                 print(p)
             return
         data = json.load(sys.stdin)

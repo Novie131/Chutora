@@ -214,5 +214,31 @@ class StatuslineDeckTest(Base):
         self.assertEqual(out, "Opus │ ctx 50k │ 上輪 42k │ 本次 42k tok")
 
 
+class SafeActivityTest(Base):
+    def test_summary_redacted_before_cut_keeps_newlines(self):
+        key = "ghp_" + "Q" * 36
+        out = deck._summary("Bash", {"command": "echo a\n" + "x" * 180 + " " + key,
+                                     "description": "password=hunter22"})
+        self.assertNotIn("ghp_", out["command"])
+        self.assertIn("\n", out["command"])
+        self.assertLessEqual(len(out["command"]), 200)
+        self.assertNotIn("hunter22", out["description"])
+
+    @unittest.skipIf(os.name == "nt", "POSIX 權限")
+    def test_activity_files_are_private(self):
+        d = self.home / ".claude" / "chutora" / "activity"
+        d.mkdir(parents=True)
+        os.chmod(d, 0o755)
+        old = os.umask(0o022)
+        self.addCleanup(os.umask, old)
+        deck.add_saved("s1", 4, "bash")
+        tp = self.home / "t.jsonl"
+        tp.write_text(json.dumps({"type": "assistant", "message": {"id": "m", "usage": {"input_tokens": 1}}}) + "\n")
+        deck.session_tokens(str(tp), "s1")
+        self.assertEqual(d.stat().st_mode & 0o777, 0o700)
+        modes = {f.name: f.stat().st_mode & 0o777 for f in d.iterdir()}
+        self.assertEqual(modes, {"s1.json": 0o600, "s1.json.lock": 0o600, "s1.tok.json": 0o600})
+
+
 if __name__ == "__main__":
     unittest.main()
