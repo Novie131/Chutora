@@ -29,6 +29,7 @@ return self set sorted split static str string strip struct sub sum super switch
 undefined use value values var void while with write yield will should must that when into only change update raise lower
 increase decrease make add""".split())
 WINDOW = 15      # 命中行上下幾行內有相關的詞，才算「很可能漏改」
+FEW_FILES = 5    # 出現在這麼多檔以內的詞一定有份量：小專案裡，相關的詞本來就每個檔都有
 MAX_SHOW = 20    # 最多列幾行，免得輸出灌爆 AI 的 context
 MAX_BYTES = 1_000_000
 # 數字前後只擋英數字與底線。不用 \w：它把中文也算進去，「最多10件」會漏掉。
@@ -192,25 +193,33 @@ def verify(repo, olds, goal="", base="HEAD"):
     hit = [e for e in edits if any(p.search(e[1]) for _, ps in pats for p in ps)]
     text = "\n".join(f"{where}\n{line}" for where, line in hit or edits)
     olds_words = set().union(*(words(o) for o in olds))
-    weight = {}
-    for w in (words(text) | words(goal)) - olds_words:  # 越少檔案出現的詞越有份量
-        df = sum(w in v for v in vocab.values())
-        if 0 < df <= max(2, len(files) / 2):
-            weight[w] = math.log((len(files) + 1) / df)
-    likely, same = [], []
+    left = []  # 還留著舊值、這次沒動到的行
     for f, lines in files.items():
         mine = added.get(f, set())
-        prose = prose_lines(f, lines) if mine is not None else ()
+        if mine is None:
+            continue
+        prose = prose_lines(f, lines)
         for i, line in enumerate(lines, 1):
-            if mine is None or i in mine or i in prose:
+            if i in mine or i in prose:
                 continue
             code = code_of(f, line)
             old = next((o for o, ps in pats if any(p.search(code) for p in ps)), None)
-            if old is None:
-                continue
-            near = words(f + "\n" + "\n".join(lines[max(0, i - 1 - WINDOW):i + WINDOW]))
-            score = sum(v for w, v in weight.items() if w in near)
-            (likely if score else same).append((round(score, 1), f, i, old, line.strip()[:160]))
+            if old is not None:
+                left.append((f, i, old, line))
+    involved = set(added) | {f for f, *_ in left}
+    others = [v for f, v in vocab.items() if f not in involved]  # 跟舊值、跟這次改動都無關的檔
+    weight = {}
+    for w in (words(text) | words(goal)) - olds_words:  # 越少檔案出現的詞越有份量
+        df = sum(w in v for v in vocab.values())
+        # 太常見的詞不算線索，除非它在無關的檔裡很少見：那是跟著舊值走的詞，不是到處都有的詞
+        common = df > max(FEW_FILES, len(files) / 2)
+        if df and (not common or sum(w in v for v in others) <= len(others) / 4):
+            weight[w] = math.log((len(files) + 1) / df)
+    likely, same = [], []
+    for f, i, old, line in left:
+        near = words(f + "\n" + "\n".join(files[f][max(0, i - 1 - WINDOW):i + WINDOW]))
+        score = sum(v for w, v in weight.items() if w in near)
+        (likely if score else same).append((round(score, 1), f, i, old, line.strip()[:160]))
     order = lambda h: (-h[0], h[1], h[2])  # noqa: E731
     return sorted(likely, key=order), sorted(same, key=order)
 

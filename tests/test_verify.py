@@ -88,6 +88,39 @@ class VerifyTest(unittest.TestCase):
         likely, _ = v.verify(str(d), ["10"], goal="訂單數量上限改成 20 件")
         self.assertEqual([h[1] for h in likely], ["b.py"])
 
+    def places(self, d, old, goal=""):
+        likely, same = v.verify(str(d), [old], goal=goal)
+        return {(h[1], h[2]) for h in likely}, {(h[1], h[2]) for h in same}
+
+    def test_small_project_where_every_file_shares_the_name(self):
+        """檔案少的時候，相關的詞本來就每個檔都有，不能因此當成無關。"""
+        for total in range(2, 6):
+            d = self.repo({f"m{i}.py": "FREE_AT = 50\n" for i in range(total)})
+            self.edit(d, "m0.py", "50", "60")
+            self.assertEqual(self.places(d, "50"), ({(f"m{i}.py", 1) for i in range(1, total)}, set()), total)
+
+    def test_small_project_with_name_only_nearby(self):
+        d = self.repo({
+            "config.py": "FREE_SHIPPING_AT = 50\n",
+            "cart.py": "def shipping(order):\n    return 0 if order.total >= 50 else 5\n",
+            "banner.py": "def banner(order):\n    left = 50 - order.total\n    return f'{left} more for free shipping'\n",
+            "font.py": "SIZE = 50\n"})
+        self.edit(d, "config.py", "50", "60")
+        self.assertEqual(self.places(d, "50"), ({("cart.py", 2), ("banner.py", 2)}, {("font.py", 1)}))
+
+    def test_common_word_counts_when_it_goes_with_the_old_value(self):
+        """超過一半的檔都有這個詞，但幾乎只出現在有舊值的檔：算相關。"""
+        d = self.repo({**{f"m{i}.py": "FREE_AT = 50\n" for i in range(6)}, "use.py": "from m0 import FREE_AT\n",
+                       **{f"n{i}.py": "x = 1\n" for i in range(4)}})
+        self.edit(d, "m0.py", "50", "60")
+        self.assertEqual(self.places(d, "50"), ({(f"m{i}.py", 1) for i in range(1, 6)}, set()))
+
+    def test_word_used_all_over_the_project_is_not_a_clue(self):
+        d = self.repo({"limit.py": "ORDER_LIMIT = 50\n", "recent.py": "def recent(order):\n    return order.rows[:50]\n",
+                       **{f"n{i}.py": "def run(order):\n    return order\n" for i in range(8)}})
+        self.edit(d, "limit.py", "50", "60")
+        self.assertEqual(self.places(d, "50"), (set(), {("recent.py", 2)}))
+
     def test_value_forms(self):
         def hit(old, line):
             return any(v.re.search(p, line) for p in v.patterns(old))
