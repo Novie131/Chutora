@@ -359,6 +359,16 @@ def unfit(name, files, cmd):
     return None
 
 
+NAMES_SHOWN = 5
+
+
+def short_list(names):
+    """測試名稱最多列 5 項，後面寫總數；全部列出來會灌爆 AI 的 context，要看全部就跑那個指令。"""
+    if len(names) <= NAMES_SHOWN:
+        return "、".join(names)
+    return "{}…等共 {} 項".format("、".join(names[:NAMES_SHOWN]), len(names))
+
+
 def judge(before, after):
     """開工前的結果對收工後的結果。回傳 ("pass"|"fail"|"unknown"|"none", 弄壞的測試名)。"""
     was = before["status"] if before else None

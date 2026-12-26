@@ -7,8 +7,9 @@ import shlex
 import time
 
 from check_form import MAX_TIMEOUT, form_usage, parse
-from check_run import (GREEN, NONE_FOUND, UNKNOWN, Bad, Snapshot, changed_files, detect, head, is_test_file,
-                       is_unittest_discover, judge, line_key, run_goal, run_tests, scan, tree_of)
+from check_run import (GREEN, NAMES_SHOWN, NONE_FOUND, UNKNOWN, Bad, Snapshot, changed_files, detect, head,
+                       is_test_file, is_unittest_discover, judge, line_key, run_goal, run_tests, scan, short_list,
+                       tree_of)
 
 SILENT = ("silent", "")
 BUSY = ("subagent", "workflow", "teammate", "agent")
@@ -243,13 +244,14 @@ def verdict_line(before, after, failures, unknowns):
     """一個測試指令在第②格的寫法；弄壞的、判不出來的順便記下來。"""
     cmd = after["cmd"]
     already = before["failing"] if before else []
-    preexisting = "，開工前就紅的 {} 項不算：{}".format(len(already), "、".join(already)) if already else ""
+    preexisting = "，開工前就紅的 {} 項不算：{}".format(len(already), short_list(already)) if already else ""
     verdict, names = judge(before, after)
     if verdict == "pass":
         return "通過（{}{}）".format(cmd, preexisting)
     if verdict == "fail":
-        what = "、".join(names) or cmd
-        failures.append(("測試弄壞：" + what, "{}\n{}".format(cmd, after["tail"])))
+        what = short_list(names) or cmd
+        more = "沒有全列，跑下面的指令看全部；修完再跑一次，確認都過了才收工。\n" if len(names) > NAMES_SHOWN else ""
+        failures.append(("測試弄壞：" + what, "{}{}\n{}".format(more, cmd, after["tail"])))
         return "沒過，{}（{}{}）".format(what, cmd, preexisting)
     if verdict == "none":
         return "沒有任何測試（{}）".format(cmd)

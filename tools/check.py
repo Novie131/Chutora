@@ -25,8 +25,8 @@ import check_form
 import check_stop
 from check_form import NONE, covers, form_usage, mentioned_olds, parse
 from check_run import (GREEN, NONE_FOUND, RED, UNKNOWN, Bad, Snapshot, detect, head, is_ignored, is_unittest_discover,
-                       line_key, materialized, one_file, probe_tree, run_goal, run_tests, scan, start_folder, toplevel,
-                       tree_files, tree_of, unfit)
+                       line_key, materialized, one_file, probe_tree, run_goal, run_tests, scan, short_list, start_folder,
+                       toplevel, tree_files, tree_of, unfit)
 from check_state import Store, new_case, records
 
 INVOKE = "python3 " + shlex.quote(os.path.realpath(__file__))
@@ -251,7 +251,7 @@ def as_it_stands(run):
     if run["status"] == GREEN:
         return "目前全過"
     if run["status"] == RED:
-        return ("本來就紅：" + "、".join(run["failing"])) if run["failing"] else "本來就紅，認不出是哪幾項"
+        return ("本來就紅：" + short_list(run["failing"])) if run["failing"] else "本來就紅，認不出是哪幾項"
     if run["status"] == NONE_FOUND:
         return "沒有任何測試"
     return (run["tail"].strip().splitlines() or ["跑不起來"])[-1].strip()

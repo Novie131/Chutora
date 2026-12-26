@@ -104,5 +104,65 @@ class Bouncing(CheckCase):
         self.assertBounced(p.stop(tasks=[{"type": "shell", "status": "running", "command": "npm run dev"}]))
 
 
+def many(count, value):
+    """count 項測試，全部要求 shop.fee(1) 等於 value。"""
+    return ("import unittest\n\nfrom shop import fee\n\n\nclass Many(unittest.TestCase):\n"
+            + "".join("    def test_n{:02d}(self):\n        self.assertEqual(fee(1), {})\n\n".format(i, value)
+                      for i in range(count)))
+
+
+class LongLists(CheckCase):
+    """測試名稱最多列 5 項加總數；舊值漏改的行不截短，因為只退回一次，少列就會漏改。"""
+
+    def line_with(self, text, part):
+        return next(line for line in text.splitlines() if part in line)
+
+    def assertShort(self, line, total):
+        self.assertEqual(line.count("Many.test_n"), 5, line)
+        self.assertIn("等共 {} 項".format(total), line)
+
+    def test_many_broken_tests_show_five_names_and_the_total_everywhere(self):
+        p = self.started({"tests/test_shop.py": many(12, 5)})
+        self.break_all(p)
+        first = p.stop()
+        self.assertBounced(first)
+        self.assertShort(self.line_with(first.bounce, "【測試弄壞"), 12)
+        self.assertIn("跑下面的指令看全部", first.bounce)
+        p.edit("shop.py", "def fee", "# 還是沒對\ndef fee")
+        second = p.stop()
+        self.assertLetThrough(second, "未通過｜")
+        self.assertShort(self.line_with(second.message, "② 原有測試"), 12)
+        self.assertShort(self.line_with(p.stop().message, "上次剩下"), 12)
+        self.assertShort(self.line_with(p.prompt("再修修看"), "剩下："), 12)
+
+    def test_five_broken_tests_are_all_listed_without_a_total(self):
+        p = self.started({"tests/test_shop.py": many(5, 5)})
+        self.break_all(p)
+        first = p.stop()
+        self.assertBounced(first)
+        title = self.line_with(first.bounce, "【測試弄壞")
+        self.assertEqual(title.count("Many.test_n"), 5, title)
+        self.assertNotIn("等共", first.bounce)
+        self.assertNotIn("看全部", first.bounce)
+
+    def test_many_tests_red_before_the_work_are_shortened_but_still_compared_in_full(self):
+        p = self.small({"tests/test_many.py": many(12, 9)})
+        p.prompt(ASK)
+        self.assertShort(self.line_with(p.open_ok(SMALL_FORM), "本來就紅"), 12)
+        self.do_it(p)
+        stop = p.stop()
+        self.assertLetThrough(stop)
+        self.assertNotIn("未通過", stop.message)
+        line = self.line_with(stop.message, "開工前就紅的 12 項不算")
+        self.assertShort(line, 12)
+
+    def test_leftover_old_values_are_never_shortened(self):
+        p = self.started({"other.py": "".join("FREE_LIMIT_{} = 50\n".format("ABCDEFGHI"[i]) for i in range(9))})
+        self.do_it(p)
+        first = p.stop()
+        self.assertBounced(first)
+        self.assertHas(first.bounce, "舊值還有 9 行沒改", *["other.py:{} ".format(i + 1) for i in range(9)])
+
+
 if __name__ == "__main__":
     unittest.main()
