@@ -305,6 +305,8 @@ ANTHROPIC_API_KEY=... python3 bench/run.py --runs 3 --model opus
 
 **No numbers have been published yet.** Nothing goes here until a real run has been done and checked. Limits up front: the tasks are small and the sample is small, so results only show direction; cost is the client-side estimate from `claude -p`, not your bill.
 
+**Security review evals**: `bench/security/` tests `security-review` with the built-in `claude plugin eval`, reporting catch rate, false-alarm rate and file modifications separately from the efficiency numbers above. Preview with `python3 bench/security/run.py --dry-run`; details in [bench/security/README.md](bench/security/README.md) (Traditional Chinese).
+
 ---
 
 <a name="roadmap"></a>

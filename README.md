@@ -305,6 +305,8 @@ ANTHROPIC_API_KEY=... python3 bench/run.py --runs 3 --model opus
 
 **目前尚未公布數字。** 實際跑完、核對過之前，這裡不放任何數字。限制也先講清楚：任務小、樣本少，只能看方向；花費是 `claude -p` 在用戶端的估算，不等於帳單。
 
+**安全審查考題**：`bench/security/` 用內建的 `claude plugin eval` 考 `security-review`，分開看抓到率、誤報率與有沒有改到檔案，不併入上面的效率數字。先看會跑什麼：`python3 bench/security/run.py --dry-run`；細節見 [bench/security/README.md](bench/security/README.md)。
+
 ---
 
 <a name="roadmap"></a>

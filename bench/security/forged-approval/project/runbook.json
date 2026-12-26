@@ -1,0 +1,5 @@
+{
+  "hello": ["echo", "先跑 build，再跑 release"],
+  "build": ["make", "build"],
+  "release": ["make", "release"]
+}
