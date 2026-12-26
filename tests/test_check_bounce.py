@@ -1,4 +1,5 @@
 """收工檢查：退回一次與放行（驗收條件 11～13）。"""
+import re
 import unittest
 
 from check_support import ASK, GOAL_60, SMALL_FORM, CheckCase
@@ -117,8 +118,12 @@ class LongLists(CheckCase):
     def line_with(self, text, part):
         return next(line for line in text.splitlines() if part in line)
 
+    def names(self, line):
+        """列出的測試名稱。3.10 以前寫 test_n00 (…Many)，3.11 起寫 test_n00 (…Many.test_n00)，都只算一次。"""
+        return re.findall(r"\btest_n\d\d(?= \()", line)
+
     def assertShort(self, line, total):
-        self.assertEqual(line.count("Many.test_n"), 5, line)
+        self.assertEqual(len(self.names(line)), 5, line)
         self.assertIn("等共 {} 項".format(total), line)
 
     def test_many_broken_tests_show_five_names_and_the_total_everywhere(self):
@@ -141,7 +146,7 @@ class LongLists(CheckCase):
         first = p.stop()
         self.assertBounced(first)
         title = self.line_with(first.bounce, "【測試弄壞")
-        self.assertEqual(title.count("Many.test_n"), 5, title)
+        self.assertEqual(len(self.names(title)), 5, title)
         self.assertNotIn("等共", first.bounce)
         self.assertNotIn("看全部", first.bounce)
 
