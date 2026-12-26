@@ -24,6 +24,7 @@
 開關：CHUTORA_GUARD=0，或 /chutora guard off（寫入 ~/.claude/chutora/guard）。
 被攔下的紀錄寫進 claude-memory/changes.jsonl（見 changes.py）。任何例外都安靜放行，不擋工具。
 """
+import fnmatch
 import json
 import os
 import re
@@ -36,7 +37,8 @@ from core import shell  # noqa: E402
 from core.lang import lang  # noqa: E402
 from core.paths import conf_dir  # noqa: E402
 from core.shell import (EXEC_FLAGS, FIND_ACTIONS, READERS, SHELLS, Seg, base, expand_segments,  # noqa: E402
-                        find_exec_commands, git_parts, is_secret, read_only_find, real, rm_targets, under, unwrap)
+                        expand_braces, find_exec_commands, git_parts, is_secret, is_secret_glob, read_only_find,
+                        real, rm_targets, under, unwrap)
 from entry import hub  # noqa: E402
 
 HOME = os.path.expanduser("~")
@@ -68,6 +70,7 @@ RULES = {
     "git-reset-hard": ("ask", "git reset --hard（未提交的修改會消失）", "git reset --hard (uncommitted changes are lost)"),
     "self-grant": ("ask", "替自己開自動權限：{HUB} ok … auto 或改寫 decisions.jsonl（要由使用者本人回覆）", "granting itself automatic permission: {HUB} ok … auto or editing decisions.jsonl (the user must answer this personally)"),
     "git-clean": ("ask", "git clean -f（刪掉未追蹤的檔案）", "git clean -f (deletes untracked files)"),
+    "check-error": ("ask", "這段指令檢查時出錯，無法確認是否安全", "checking this command failed, so it can't be confirmed as safe"),
 }
 
 # 略過權限模式（permission_mode == "bypassPermissions"，即 --dangerously-skip-permissions）下，
@@ -142,7 +145,7 @@ def resolve(raw, cwd, local_vars=None):
     return shell.resolve(raw, cwd, local_vars, home=HOME)
 
 
-def check_rm(a, cwd, root, data, hits, local_vars=None):
+def check_rm(a, cwd, root, data, hits, local_vars=None, unknown=False):
     r = rm_targets(a)
     if not r:
         return
@@ -154,13 +157,15 @@ def check_rm(a, cwd, root, data, hits, local_vars=None):
         if not t:
             continue
         full, unresolved, globbed = resolve(t, cwd, local_vars)
+        if unknown and full != resolve(t, os.path.join(cwd, "_chutora_", "_"), local_vars)[0]:
+            unresolved = True  # cd - 之後目錄未知，相對路徑無法確認
         root_n = root_n0
         if device and under(full, DEVICE_MNT) and full != DEVICE_MNT:  # 每個連接資料夾各自算一個專案
             root_n = os.path.join(DEVICE_MNT, full[len(DEVICE_MNT) + 1:].split("/")[0])
         rp = real(full)
         cands = {full, rp}
         if any(c in CATASTROPHIC_DIRS or c in (home_n, real(home_n)) or c == os.path.dirname(home_n) for c in cands):
-            if (rec or globbed) and base(a[0]) != "find":  # find -delete 只刪符合條件的，交給下面的「問」
+            if (rec or globbed) and base(a[0]).lower() != "find":  # find -delete 只刪符合條件的，交給下面的「問」
                 hits.append(("rm-catastrophe", t))
                 continue
         if unresolved:
@@ -169,8 +174,8 @@ def check_rm(a, cwd, root, data, hits, local_vars=None):
         in_home = any(under(c, home_n) for c in cands)
         if not in_home and any(under(c, d) and c != d for c in cands for d in tmp):  # 暫存目錄底下（本身不算）
             continue
-        is_find = base(a[0]) == "find"
-        if (full == os.path.join(root_n, ".git") or any(under(root_n, c) for c in cands)) and not (
+        is_find = base(a[0]).lower() == "find"
+        if (full.lower() == os.path.join(root_n, ".git").lower() or any(under(root_n, c) for c in cands)) and not (
                 is_find and full in (root_n, real(root_n))):  # 專案本身、它的上層或 .git（find . -delete 只刪符合條件的）
             hits.append(("rm-project-root", t))
             continue
@@ -185,6 +190,11 @@ def check_rm(a, cwd, root, data, hits, local_vars=None):
 PUSH_OPTS_WITH_VALUE = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 
 
+def _abbr(x, full, least):
+    """git 的長旗標可以只打開頭幾個字。"""
+    return len(x) >= least and full.startswith(x)
+
+
 def check_git(a, cwd, hits):
     sub, args, cdir = git_parts(a)
     if not sub:
@@ -197,9 +207,9 @@ def check_git(a, cwd, hits):
                 i += 2
                 continue
             if x.startswith("--"):
-                if x in ("--force", "--mirror") or x.startswith("--force-with-lease") or x == "--force-if-includes":
-                    force = force or x != "--force-if-includes"
-                if x in ("--all", "--mirror", "--branches"):
+                if _abbr(x, "--force", 6) or _abbr(x, "--mirror", 3) or _abbr(x.split("=")[0], "--force-with-lease", 9):
+                    force = True
+                if _abbr(x, "--all", 4) or _abbr(x, "--mirror", 3) or _abbr(x, "--branches", 4):
                     every = True
             elif x.startswith("-") and len(x) > 1:
                 if "f" in x[1:]:
@@ -225,13 +235,18 @@ def check_git(a, cwd, hits):
             if current_branch(wd) in ("main", "master"):
                 hits.append(("push-main", " ".join(a[:8])))
     elif sub == "reset":
-        if "--hard" in args:
+        if any(_abbr(x, "--hard", 4) for x in args):
             hits.append(("git-reset-hard", " ".join(a[:6])))
     elif sub == "clean":
+        unforced = any(k == "-c" and re.match(r"(?i)clean\.requireforce=(false|no|off|0)$", v) for k, v in zip(a, a[1:]))
+        dry = any(_abbr(x, "--dry-run", 4) or re.match(r"^-[A-Za-z]*n", x) for x in args)
         for x in args:
-            if x == "--force" or (x.startswith("-") and not x.startswith("--") and "f" in x):
+            if _abbr(x, "--force", 3) or (x.startswith("-") and not x.startswith("--") and "f" in x):
                 hits.append(("git-clean", " ".join(a[:6])))
                 break
+        else:
+            if unforced and not dry:
+                hits.append(("git-clean", " ".join(a[:6])))
 
 
 def settings_target(path, root):
@@ -241,17 +256,20 @@ def settings_target(path, root):
     p = os.path.normpath(os.path.expanduser(str(path)))
     if base(p) == "apply_settings.py" and real(p) in own_apply_settings():
         return True  # 守門不再問「跑這支腳本」，所以改寫這支腳本本身要問
+    # 原路徑與解開捷徑後的路徑都比；一律不分大小寫
+    cands = {p.lower(), real(p).lower()}
     claude = os.path.join(HOME, ".claude")
-    if p in (os.path.join(claude, "settings.json"), os.path.join(claude, "settings.local.json")):
+    dirs = [claude] + ([os.path.join(os.path.normpath(root), ".claude")] if root else [])
+    files = [os.path.join(d, n) for d in dirs for n in ("settings.json", "settings.local.json")]
+    if cands & {x.lower() for f in files for x in (f, real(f))}:
         return True
     chut = os.path.join(claude, "chutora")
-    if under(p, chut):
-        rel = os.path.relpath(p, chut).split(os.sep)[0]
-        return rel not in ("raw", "projects", "activity", "statusline")  # 這些是資料，不是設定
-    if root:
-        pc = os.path.join(os.path.normpath(root), ".claude")
-        if p in (os.path.join(pc, "settings.json"), os.path.join(pc, "settings.local.json")):
-            return True
+    for base_dir in {chut.lower(), real(chut).lower()}:
+        for c in cands:
+            if under(c, base_dir):
+                rel = os.path.relpath(c, base_dir).split(os.sep)[0]
+                if rel not in ("raw", "activity", "statusline"):  # 這些是資料，不是設定
+                    return True
     return False
 
 
@@ -276,21 +294,26 @@ def is_own_apply(a, cwd):
 
 def check_words(s, cwd, root, hits):
     a = s.argv
-    words = [w for w in a[1:]] + [t for _, t in s.redirs]
-    prog = base(a[0]) if a else ""
+    words = [w for w in a[1:]] + [x for _, t in s.redirs for x in (expand_braces(t) or [t])]
+    prog = base(a[0]).lower() if a else ""
+    # 只是文字樣式、不會讀到檔案內容的參數，不做萬用字元比對
+    patterns = set(a[1:]) if prog in ("echo", "printf") else set()
+    if read_only_find(a):
+        patterns.update(v for k, v in zip(a, a[1:]) if k in ("-name", "-iname", "-path", "-ipath"))
     # 金鑰檔：參數、--x=值、重導向目標
     for w in words:
+        glob_ok = w not in patterns and not w.startswith(("--exclude", "--include"))
         for v in [w] + ([w.split("=", 1)[1]] if "=" in w else []):
-            if is_secret(v):
+            if is_secret(v) or glob_ok and is_secret_glob(v):
                 hits.append(("secret-file", v))
                 break
         else:
             continue
         break
     # 決策引擎的回饋要由使用者本人給：Claude 自己跑 ok … auto 或改寫 decisions.jsonl 都要問
-    if any(base(t) == "decisions.jsonl" for _, t in s.redirs if _ != "<") or (
-            prog not in READERS and prog not in ("git",) and any(base(w) == "decisions.jsonl" for w in a[1:])) or (
-            prog in INTERPRETERS and any("decisions.jsonl" in w for w in a[1:])):
+    if any(base(t).lower() == "decisions.jsonl" for _, t in s.redirs if _ != "<") or (
+            prog not in READERS and prog not in ("git",) and any(base(w).lower() == "decisions.jsonl" for w in a[1:])) or (
+            prog in INTERPRETERS and any("decisions.jsonl" in w.lower() for w in a[1:])):
         hits.append(("self-grant", "decisions.jsonl"))
     for script in ("chutora.py", "decide.py"):
         if prog == script or (a and len(a) > 1 and base(a[1]) == script):
@@ -299,7 +322,7 @@ def check_words(s, cwd, root, hits):
                 hits.append(("self-grant", " ".join(a[:5])))
     # 設定檔：寫入類動作才問
     if prog == "chutora.py" or (a and len(a) > 1 and base(a[1]) == "chutora.py"):
-        args = a[2:] if base(a[0]) != "chutora.py" else a[1:]
+        args = a[2:] if prog != "chutora.py" else a[1:]
         if args and args[0].lower() in ("guard", "observe", "decide") and any(x.lower() in ("off", "關", "關閉") for x in args[1:]):
             hits.append(("claude-settings", " ".join(a[:4])))
         return
@@ -321,7 +344,7 @@ def check_words(s, cwd, root, hits):
             prog == "find" and not any(x in FIND_ACTIONS - EXEC_FLAGS for x in a[1:])):  # 只有 -exec 的 find：由子指令判斷
         if prog != "sed" or any(x.startswith("-i") or x == "--in-place" for x in a[1:]):
             hits.append(("claude-settings", mentioned[0]))
-    elif prog in INTERPRETERS and any(re.search(r"\.claude/(?:settings(?:\.local)?\.json|chutora/)", w) for w in a[1:]):
+    elif prog in INTERPRETERS and any(re.search(r"(?i)\.claude/(?:settings(?:\.local)?\.json|chutora/)", w) for w in a[1:]):
         hits.append(("claude-settings", prog))
 
 
@@ -330,13 +353,17 @@ SQL_CLIENTS = {"psql", "mysql", "mariadb", "sqlite3", "sqlcmd", "duckdb", "click
 SQL_DROP = re.compile(r"(?i)\b(?:drop\s+(?:table|database|schema)|truncate\s+(?:table\s+)?[\w`\"'])")
 
 
-def check_segment(s, cwd, root, data, hits, local_vars=None):
+def check_segment(s, cwd, root, data, hits, local_vars=None, unknown=False):
     a = s.argv
+    if s.overflow and a and (rm_targets(a) or "{" in a[0]):
+        hits.append(("rm-unresolved", " ".join(a[:4])))
+    if s.broken:
+        hits.append(("check-error", " ".join(a[:4])))
     if a:
-        p = base(a[0])
+        p = base(a[0]).lower()
         if p == "git":
             check_git(a, cwd, hits)
-        check_rm(a, cwd, root, data, hits, local_vars)
+        check_rm(a, cwd, root, data, hits, local_vars, unknown)
         if p in ("terraform", "tofu", "terragrunt") and ("destroy" in a[1:] or ("apply" in a[1:] and any(x in ("-destroy", "--destroy") for x in a))):
             hits.append(("terraform-destroy", " ".join(a[:4])))
         if p == "kubectl" and "delete" in a[1:]:
@@ -349,21 +376,206 @@ def check_segment(s, cwd, root, data, hits, local_vars=None):
             if any(SQL_DROP.search(w) for w in a[1:]):
                 hits.append(("sql-drop", " ".join(a[:3])))
     check_words(s, cwd, root, hits)
-    if a and base(a[0]) == "find" and any(x in EXEC_FLAGS for x in a[1:]):
+    if a and base(a[0]).lower() == "find" and any(x in EXEC_FLAGS for x in a[1:]):
         for sub in find_exec_commands(a):  # -exec 後面的子指令照一般指令檢查（{} 已代換成起點路徑）
             sub = unwrap(sub)
             if not sub:
                 continue
             ss = Seg()
             ss.argv = sub
-            check_segment(ss, cwd, root, data, hits, local_vars)
-            if base(sub[0]) in SHELLS:
+            check_segment(ss, cwd, root, data, hits, local_vars, unknown)
+            if base(sub[0]).lower() in SHELLS:
                 for k, arg in enumerate(sub[1:], 1):
                     if arg == "-c" or (arg.startswith("-") and not arg.startswith("--") and "c" in arg):
                         if k + 1 < len(sub):
                             for inner in expand_segments(sub[k + 1]):
-                                check_segment(inner, cwd, root, data, hits, local_vars)
+                                check_segment(inner, cwd, root, data, hits, local_vars, unknown)
                         break
+
+
+MAX_DIRS = 16  # 可能目錄的上限；超過就當目錄未知
+_PIPES = ("|", "|&")
+
+
+class Dirs:
+    """追蹤每段指令「可能在哪個目錄執行」。None 代表未知（cd -）。
+    狀態是 (成功分支, 失敗分支, 虛的失敗分支)：虛的是「目錄存在、cd 照理不會失敗」的那一支，
+    只給緊接著的 || 用，到 ; 就丟掉。"""
+
+    def __init__(self, cwd, segs, device):
+        self.start, self.device, self.made = cwd, device, set()
+        self.pushed, self.blocks = set(), {}  # pushd 之前的目錄；scope → 進 if／迴圈／case 之前的目錄
+        self.main = {(): ({cwd}, set(), set())}  # scope → 狀態
+        self.side = {}  # scope → 背景清單專用的狀態副本
+        self.current = {}
+        self.background = set()
+        following = {}
+        for s in reversed(segs):
+            nxt = following.get(s.scope)
+            if s.after == "&" or (s.after in ("&&", "||") + _PIPES and nxt is not None and id(nxt) in self.background):
+                self.background.add(id(s))
+            following[s.scope] = s
+
+    def _state(self, s):
+        sc = s.scope
+        first = sc not in self.main
+        if first:
+            k = len(sc)
+            while sc[:k] not in self.main:
+                k -= 1
+            self.main[sc] = self.current.get(sc[:k], self.main[sc[:k]])
+        if id(s) in self.background:
+            table = self.side
+            table.setdefault(sc, self.main[sc])
+        else:
+            self.side.pop(sc, None)
+            table = self.main
+        return table, first
+
+    @staticmethod
+    def _cap(dirs):
+        return {None} if len(dirs) > MAX_DIRS else dirs
+
+    def step(self, s, local_vars):
+        """回傳這段指令可能的執行目錄，並依它更新狀態。"""
+        table, first = self._state(s)
+        succ, fail, ghost = table[s.scope]
+        # 區塊裡的 cd 不一定會執行：else／elif 與區塊結束時，把進區塊前的目錄併回來
+        stack = self.blocks.setdefault(s.scope, [])
+        head = s.argv[0] if s.argv else ""
+        for _ in range(sum(w in ("if", "while", "until") for w in s.lead) + (head in ("for", "case", "select"))):
+            stack.append(succ | fail | ghost)
+        closing = head in ("fi", "done", "esac")
+        if stack and (closing or "else" in s.lead or "elif" in s.lead):
+            saved = stack.pop() if closing else stack[-1]
+            succ, fail, ghost = table[s.scope] = (self._cap(succ | fail | saved), set(), set())
+        op = "" if first and s.before in _PIPES else s.before
+        if op == "&&":
+            inp, gin = succ, set()
+        elif op == "||":
+            inp, gin = fail, ghost
+        else:
+            inp, gin = (succ | fail) or ghost, set()
+        dirs = inp | gin or succ | fail | ghost or {self.start}
+        a = s.argv
+        p = base(a[0]) if a else ""
+        if op in _PIPES or p == "eval" and len(a) > 1:  # eval 的內容已經排在前面處理過
+            self.current[s.scope] = table[s.scope]
+            return dirs
+        if p == "mkdir" and len(self.made) < MAX_DIRS * 4:
+            for d in dirs:
+                self.made.update(resolve(x, d or self.start, local_vars)[0] for x in a[1:] if not x.startswith("-"))
+        csucc, cfail, cghost, gsucc = inp, inp, set(), set()
+        if p in ("exit", "return") and op == "||":
+            csucc, cfail, gin = set(), set(), set()
+        elif p == "popd" and self.pushed:
+            csucc, cfail, cghost = set(self.pushed), set(), set(inp)
+        elif p in ("cd", "pushd") and s.after not in _PIPES:
+            if p == "pushd":
+                self.pushed = self._cap(self.pushed | dirs)
+            moved = self._cd(a[1:], inp, local_vars)
+            if moved:
+                csucc, cfail, cghost = moved
+            if gin:
+                moved = self._cd(a[1:], gin, local_vars)
+                gsucc = moved[0] if moved else gin
+                gin = gsucc | gin
+            if "!" in s.lead:  # ! cd：後面跑的可能是失敗那一支
+                csucc = cfail = csucc | inp
+        cap = self._cap
+        if op == "&&":
+            state = (csucc, fail | cfail, ghost | cghost)
+        elif op == "||":
+            state = (succ | csucc, cfail, cghost | gin)
+        else:
+            state = (csucc, cfail, cghost | gin)
+        table[s.scope] = self.current[s.scope] = tuple(cap(set(x)) for x in state)
+        return dirs
+
+    def _cd(self, args, dirs, local_vars):
+        """回傳 (成功後的目錄, 失敗分支, 虛的失敗分支)；看不懂回傳 None（目錄不變）。"""
+        args = list(args)
+        while args and args[0] in ("-L", "-P", "-e", "-@"):
+            args.pop(0)
+        if args[:1] == ["--"]:
+            args.pop(0)
+        elif args == ["-"]:
+            return {None}, set(), set(dirs)
+        if len(args) > 1:
+            return None
+        tgt = args[0] if args else "~"
+        succ, fail, ghost = set(), set(), set()
+        for d in dirs:
+            full, unresolved, _ = resolve(tgt, d or self.start, local_vars)
+            if unresolved:
+                return None
+            if d is None and full != resolve(tgt, os.path.join(self.start, "_chutora_", "_"), local_vars)[0]:
+                succ.add(None)
+                fail.add(None)
+                continue
+            succ.add(full)
+            # 使用者電腦上的目錄這裡查不到，照舊當作存在
+            sure = self.device or os.path.isdir(full) or any(under(m, full) for m in self.made)
+            (ghost if sure else fail).add(d)
+        return self._cap(succ), fail, ghost
+
+
+MAX_LOOP = 20  # for 代入最多幾個值
+_UNKNOWN = "${__chutora_unknown__}"  # 代入不出來：讓 resolve 當成無法確認
+
+
+def _hidden_glob(path):
+    """路徑裡有沒有可能對到 .git 或 .. 的隱藏檔萬用字元；方括號不細算，一律當成可能。"""
+    for seg in path.lower().split("/"):
+        if seg.startswith(".") and re.search(r"[*?\[]", seg):
+            if "[" in seg or any(fnmatch.fnmatchcase(name, seg) for name in (".git", "..")):
+                return True
+    return False
+
+
+def loop_values(words):
+    out = []
+    for w in words[:MAX_LOOP]:
+        if "$" in w:
+            w = _UNKNOWN
+        elif re.search(r"[*?\[]", w) and not w.startswith(("/", "~")) and ".." not in w.split("/"):
+            w = _UNKNOWN if _hidden_glob(w) else re.sub(r"[*?\[\]]", "x", w)  # 專案內的萬用字元：拿一個代表名稱來檢查
+        out.append(w)
+    if len(words) > MAX_LOOP:
+        out.append(_UNKNOWN)
+    return out
+
+
+def loop_variants(s, loops):
+    """把 for 變數逐值代進這一段；沒用到就回傳 [s]。"""
+    out = [(list(s.argv), list(s.redirs))]
+    used = False
+    for loop in reversed(loops):
+        if not loop:
+            continue
+        rx = re.compile(r"\$(?:\{%s\}|%s(?![A-Za-z0-9_]))" % (re.escape(loop[0]), re.escape(loop[0])))
+        if not any(rx.search(w) for argv, redirs in out for w in argv + [t for _, t in redirs]):
+            continue
+        used, grown = True, []
+        for argv, redirs in out:
+            for v in loop[1]:
+                def put(w, v=v):
+                    return rx.sub(lambda _m: v, w) if rx.search(w) else w
+                grown.append(([put(w) for w in argv], [(op, put(t)) for op, t in redirs]))
+        if len(grown) > MAX_LOOP + 1:
+            def put_unknown(w):
+                return rx.sub(lambda _m: _UNKNOWN, w)
+            grown = grown[:MAX_LOOP] + [([put_unknown(w) for w in argv], [(op, put_unknown(t)) for op, t in redirs])
+                                        for argv, redirs in out[:1]]
+        out = grown
+    if not used:
+        return [s]
+    segs = []
+    for argv, redirs in out:
+        x = Seg()
+        x.argv, x.redirs, x.overflow, x.broken = unwrap(argv), redirs, s.overflow, s.broken
+        segs.append(x)
+    return segs
 
 
 def check_bash(cmd, data, root=None, cwd=None):
@@ -372,8 +584,11 @@ def check_bash(cmd, data, root=None, cwd=None):
     hits = []
     try:
         segs = expand_segments(cmd)
+    except ValueError:
+        segs = None
     except Exception:
         segs = None
+        hits.append(("check-error", cmd[:60]))
     if segs is None:  # 解析不了（例如引號沒關）：退回保守的整段比對
         fallback = [
             ("force-push", r"\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s--force\b|\s-[a-zA-Z]*f\b)"),
@@ -389,28 +604,38 @@ def check_bash(cmd, data, root=None, cwd=None):
     # SQL 用戶端：指令經由管線或 heredoc 送進去，所以看整段原文
     if any(s.argv and base(s.argv[0]) in SQL_CLIENTS for s in segs) and SQL_DROP.search(cmd):
         hits.append(("sql-drop", cmd[:60]))
+    dirs = Dirs(cwd, segs, bool(data.get("_device")))
+    loops = []  # 進行中的迴圈：(變數, 值)；while／until 是 None
     for s in segs:
-        a = s.argv
-        if not a and s.redirs:
-            check_words(s, cwd, root, hits)
-            continue
-        if a and all(re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", x) for x in a):  # 只有變數設定的片段
-            for x in a:
-                k, v = x.split("=", 1)
-                if re.match(r"^\$\(\s*mktemp\b", v):
-                    local_vars[k] = os.path.join(tempfile.gettempdir(), "chutora-mktemp")
-                elif "$" not in v:
-                    local_vars[k] = v
-            continue
-        if a and base(a[0]) in ("cd", "pushd") and len(a) <= 2:
-            tgt = a[1] if len(a) > 1 else "~"
-            if tgt != "-":
-                full, unresolved, _ = resolve(tgt, cwd, local_vars)
-                if not unresolved:
-                    cwd = full
-            continue
-        check_segment(s, cwd, root, data, hits, local_vars)
-    return hits
+        try:  # 一段出錯不能讓整條指令都不檢查
+            a = s.argv
+            assign = bool(a) and all(re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", x) for x in a)
+            where = sorted(dirs.step(s, local_vars), key=str)
+            loops.extend(None for w in s.lead if w in ("while", "until"))
+            if a and a[0] == "for":
+                loops.append((a[1], loop_values(a[3:])) if len(a) >= 3 and a[2] == "in" else None)
+            elif a and a[0] == "done" and loops:
+                loops.pop()
+            if assign:  # 只有變數設定的片段
+                for x in a:
+                    k, v = x.split("=", 1)
+                    if re.match(r"^\$\(\s*mktemp\b", v):
+                        local_vars[k] = os.path.join(tempfile.gettempdir(), "chutora-mktemp")
+                    elif "$" not in v:
+                        local_vars[k] = v
+                continue
+            for x in loop_variants(s, loops) if not (a and a[0] == "for") else [s]:
+                a = x.argv
+                for d in where:
+                    if not a and x.redirs:
+                        check_words(x, d or root, root, hits)
+                    elif not (a and base(a[0]) in ("cd", "pushd") and len(a) <= 3):
+                        check_segment(x, d or root, root, data, hits, local_vars, unknown=d is None)
+                    elif x.redirs or x.overflow:
+                        check_words(x, d or root, root, hits)
+        except Exception:
+            hits.append(("check-error", " ".join(str(x) for x in s.argv[:4])))
+    return list(dict.fromkeys(hits))
 
 
 def check_device_bash(cmd, data):
@@ -431,12 +656,15 @@ def check_path_tool(tool, inp, data):
     hits = []
     if not path:
         return hits
-    if is_secret(path):
-        hits.append(("secret-file", path))
-    if tool != "Read" and settings_target(path, root):
-        hits.append(("claude-settings", path))
-    if tool != "Read" and base(str(path)) == "decisions.jsonl":
-        hits.append(("self-grant", path))
+    try:
+        if is_secret(path):
+            hits.append(("secret-file", path))
+        if tool != "Read" and settings_target(path, root):
+            hits.append(("claude-settings", path))
+        if tool != "Read" and base(str(path)).lower() == "decisions.jsonl":
+            hits.append(("self-grant", path))
+    except Exception:
+        hits.append(("check-error", str(path)[:60]))
     return hits
 
 

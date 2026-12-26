@@ -8,6 +8,7 @@ import os
 import subprocess
 import time
 
+from core.paths import write_private
 from core.redact import redact, short
 from core.signals import CORRECTION, ERROR_HINT
 
@@ -18,6 +19,10 @@ TODOS_MAX = 15
 FAILS_MAX = 5
 FAIL_CHARS = 120
 CORRECTIONS_MAX = 3
+# 跑 git 時一律帶上：不可信 repo 的設定不能讓 git 幫它執行程式。放在 git 之後、子指令之前
+GIT_SAFE = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false")
+# 缺物件時 git 會自動抓取、執行 repo 指定的程式；hook 用不到網路，一律不准
+GIT_ENV = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 MARKS = {"completed": "[x]", "in_progress": "[~]"}
 LABELS = {
     "zh": dict(title="自動交接快照", note="（腳本自動產生，不經模型；詳細的交接筆記在 handoff.md）", branch="分支",
@@ -65,8 +70,8 @@ class Facts:
 
 def git(args, cwd):
     try:
-        r = subprocess.run(["git", "-C", cwd] + args, capture_output=True, text=True, timeout=3,
-                           stdin=subprocess.DEVNULL)
+        r = subprocess.run(["git", *GIT_SAFE, "-C", cwd] + args, capture_output=True, text=True, timeout=3,
+                           stdin=subprocess.DEVNULL, env=dict(os.environ, **GIT_ENV))
         return r.stdout.strip() if r.returncode == 0 else ""
     except Exception:
         return ""
@@ -97,7 +102,4 @@ def render(facts, root, lng, now=None, note=None):
 
 def write(path, text):
     """先寫暫存檔再換上去，中途失敗不會弄壞上一份。對話紀錄可能有半個表情符號（落單的 surrogate），換成 ? 照寫。"""
-    tmp = "%s.%d.tmp" % (path, os.getpid())
-    with open(tmp, "w", encoding="utf-8", errors="replace") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    write_private(path, text, errors="replace")

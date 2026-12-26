@@ -25,7 +25,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from core.lang import lang  # noqa: E402
-from core.paths import conf_dir  # noqa: E402
+from core.paths import conf_dir, private_dir, write_private  # noqa: E402
 from core.slim import THRESHOLDS, classify, describe, new_totals, shrink, structured  # noqa: E402
 from entry import hub  # noqa: E402
 
@@ -53,12 +53,10 @@ def mode():
 
 def save_raw_text(tool_use_id, header, body):
     """原文另存到 ~/.claude/chutora/raw/<tool_use_id>.log（保留最近 KEEP_RAW 份），回傳路徑。"""
-    d = os.path.join(conf_dir(), "raw")
-    os.makedirs(d, exist_ok=True)
+    d = private_dir(os.path.join(conf_dir(), "raw"))
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", str(tool_use_id or "unknown"))[:80] or "unknown"
     path = os.path.join(d, safe + ".log")
-    with open(path, "w", encoding="utf-8", errors="replace") as f:
-        f.write(header + "\n\n" + body + "\n")
+    write_private(path, header + "\n\n" + body + "\n", errors="replace")  # 原文不遮罩，只靠權限保護
     logs = sorted((os.path.join(d, x) for x in os.listdir(d) if x.endswith(".log")),
                   key=lambda q: os.path.getmtime(q))
     for old in logs[:-KEEP_RAW]:

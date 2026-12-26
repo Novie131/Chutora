@@ -14,7 +14,7 @@ import os
 import re
 import time
 
-from core.paths import conf_dir
+from core.paths import conf_dir, private_dir, write_private
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STALE_SEC = 30 * 60   # running 超過 30 分鐘沒收到結束事件就當作遺失
@@ -244,22 +244,19 @@ def _locked_update(sid, fn):
     p = _path(sid)
     if not p:
         return
-    os.makedirs(os.path.dirname(p), exist_ok=True)
+    private_dir(os.path.dirname(p))
     lockf = None
     try:
         try:
             import fcntl
-            lockf = open(p + ".lock", "w")
+            lockf = os.fdopen(os.open(p + ".lock", os.O_WRONLY | os.O_CREAT, 0o600), "w")
             fcntl.flock(lockf, fcntl.LOCK_EX)
         except Exception:
             lockf = None
         st = load(sid)
         fn(st)
         st["updated"] = time.time()
-        tmp = p + ".%d.tmp" % os.getpid()
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(st, f, ensure_ascii=False)
-        os.replace(tmp, p)
+        write_private(p, json.dumps(st, ensure_ascii=False))
     finally:
         if lockf:
             try:
@@ -295,13 +292,14 @@ def _who(st, data):
 
 def _summary(tool, inp):
     """存原始參數的精簡版（翻譯在顯示時依語言做）。"""
+    from core.redact import redact, window  # 狀態列資料夾沒有 redact.py，不可放到檔案開頭
     inp = inp if isinstance(inp, dict) else {}
     keep = {}
     for k in ("command", "description", "file_path", "notebook_path", "pattern", "path", "glob", "url",
               "query", "subagent_type", "skill"):
         v = inp.get(k)
         if isinstance(v, str):
-            keep[k] = v[:200]
+            keep[k] = redact(window(v, 1200, 200))[:200]
     if tool == "TodoWrite" and isinstance(inp.get("todos"), list):
         keep["todos"] = [{"status": t.get("status")} for t in inp["todos"][:50] if isinstance(t, dict)]
     return keep
@@ -451,11 +449,8 @@ def session_tokens(transcript_path, sid):
         changed = True
     if changed:
         try:
-            os.makedirs(act_dir(), exist_ok=True)
-            tmp = cache_p + ".%d.tmp" % os.getpid()
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(cache, f)
-            os.replace(tmp, cache_p)
+            private_dir(act_dir())
+            write_private(cache_p, json.dumps(cache))
         except OSError:
             pass
     by = {}

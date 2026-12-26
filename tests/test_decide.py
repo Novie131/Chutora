@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 HOOKS = ROOT / "plugins" / "chutora" / "hooks"
@@ -118,6 +119,12 @@ class MathTest(unittest.TestCase):
         self.assertEqual(r["action"], "ask")
 
 
+def home_decisions(home, proj):
+    """同意紀錄在（測試用的）家目錄裡的位置。"""
+    with mock.patch.dict(os.environ, {"HOME": str(home)}):
+        return Path(decide.decisions_path(str(proj)))
+
+
 class CliTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -141,7 +148,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(out["action"], "ask")  # 冷啟動 0.80
         rec = json.loads(self.run_cli("record", out["id"], "x"))
         self.assertAlmostEqual(rec["brier"], 0.18, places=3)
-        lines = (self.proj / "claude-memory" / "decisions.jsonl").read_text().splitlines()
+        lines = home_decisions(self.home, self.proj).read_text().splitlines()
         self.assertEqual(len(lines), 2)
         st = json.loads(self.run_cli("stats"))
         self.assertEqual(st["resolved"], 1)
@@ -522,6 +529,16 @@ class OnDemandTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
+    def real_point(self):
+        """可信的復原點（紀錄裡隨便寫的路徑現在不算）。"""
+        with mock.patch.dict(os.environ, {"HOME": str(self.home)}):
+            man = decide.snapshot(["build"], str(self.proj))
+        return os.path.join(man["dir"], "manifest.json")
+
+    def asked(self):
+        with mock.patch.dict(os.environ, {"HOME": str(self.home)}):
+            return [d for d in decide.load_decisions(str(self.proj)) if d.get("source") == "ask"]
+
     # ---- UserPromptSubmit
     def prompt(self, text, **env):
         out = self.py(DECIDE, "notify", stdin=json.dumps({"prompt": text, "cwd": str(self.proj)}), **env)
@@ -530,7 +547,7 @@ class OnDemandTest(unittest.TestCase):
     def test_1_pending_action_adds_one_line_request(self):
         import changes
         self.assertEqual(self.prompt("幫我看一下 README"), "")
-        cid = changes.record("auto_allow", "Bash: rm -rf build", project_dir=str(self.proj), restore_point="x")
+        cid = changes.record("auto_allow", "Bash: rm -rf build", project_dir=str(self.proj), restore_point=self.real_point())
         ctx = self.prompt("幫我看一下 README")
         self.assertIn(cid, ctx)
         self.assertIn("回覆的最後附上剛好一行", ctx)
@@ -564,7 +581,7 @@ class OnDemandTest(unittest.TestCase):
         for name in ("/chutora", "/chutora:chutora", "/chutora-hub"):
             for verb, extra in (("ok", " auto"), ("undo", "")):
                 with self.subTest(name=name, verb=verb):
-                    cid = changes.record("auto_allow", "Bash: rm -rf build", project_dir=str(self.proj), restore_point="x")
+                    cid = changes.record("auto_allow", "Bash: rm -rf build", project_dir=str(self.proj), restore_point=self.real_point())
                     ctx = self.prompt(f"{name} {verb} {cid}{extra}")
                     self.assertIn("已依使用者這則訊息處理", ctx)
         for bad in ("/chutora-hubx ok abc auto", "/chutora-hubx undo abc", "/chutorax ok abc auto"):
@@ -573,7 +590,7 @@ class OnDemandTest(unittest.TestCase):
 
     def test_pending_reminder_uses_platform_entry_name(self):
         import changes
-        changes.record("auto_allow", "Bash: rm -rf build", project_dir=str(self.proj), restore_point="x")
+        changes.record("auto_allow", "Bash: rm -rf build", project_dir=str(self.proj), restore_point=self.real_point())
         cases = ((dict(CLAUDE_CODE_ENTRYPOINT="remote_cowork", CLAUDE_PLUGIN_ROOT=str(HOOKS.parent)), "/chutora undo"),
                  (dict(CLAUDE_PLUGIN_ROOT=str(HOOKS.parent)), "/chutora:chutora undo"),
                  ({}, "/chutora undo"))
@@ -587,7 +604,7 @@ class OnDemandTest(unittest.TestCase):
 
     def test_3_and_1_combined(self):
         import changes
-        cid = changes.record("auto_allow", "Bash: rm -rf build", project_dir=str(self.proj), restore_point="x")
+        cid = changes.record("auto_allow", "Bash: rm -rf build", project_dir=str(self.proj), restore_point=self.real_point())
         ctx = self.prompt("you decide")
         self.assertIn(cid, ctx)
         self.assertIn("decide.py\" score", ctx)
@@ -625,7 +642,7 @@ class OnDemandTest(unittest.TestCase):
         self.assertIn("Chutora", opts[1]["description"])   # 使用者在對話框裡看得到
         self.assertEqual(opts[0]["description"], "pick Red")
         self.assertEqual([o["label"] for o in opts], ["Red", "Blue"])  # label 不動，答案照常比對
-        ds = [d for d in decide.load_decisions(str(self.proj)) if d.get("source") == "ask"]
+        ds = self.asked()
         self.assertEqual([d["outcome"] for d in ds], ["Blue", "Blue"])
         self.assertTrue(all(d.get("brier") is not None for d in ds))
 
@@ -635,7 +652,7 @@ class OnDemandTest(unittest.TestCase):
         self.assertIsNone(self.pre_ask(self.question(labels=("Green", "Yellow"))))  # 選項都沒選過
         self.assertIsNone(self.pre_ask(self.question(multi=True)))  # 多選題不建議
         self.answer(self.question(), "我自己打的答案")  # 自己打字的回答不記
-        self.assertEqual(len([d for d in decide.load_decisions(str(self.proj)) if d.get("source") == "ask"]), 1)
+        self.assertEqual(len(self.asked()), 1)
         self.assertIsNone(self.pre_ask(self.question(), CHUTORA_DECIDE="0"))
 
     def test_2_tie_brings_nothing(self):
@@ -646,7 +663,7 @@ class OnDemandTest(unittest.TestCase):
     def test_2_strict_privacy_stores_hashes_only(self):
         ti = self.question(labels=("秘密方案甲", "方案乙"), header="方案")
         self.answer(ti, "秘密方案甲", CHUTORA_OBSERVE_PRIVACY="strict")
-        raw = (self.proj / "claude-memory" / "decisions.jsonl").read_text()
+        raw = home_decisions(self.home, self.proj).read_text()
         self.assertNotIn("秘密方案甲", raw)
         self.assertNotIn("方案", raw)
         out = self.pre_ask(ti, CHUTORA_OBSERVE_PRIVACY="strict")
@@ -702,6 +719,249 @@ class OnDemandTest(unittest.TestCase):
                 self.assertNotIn("decide.py", text)
                 self.assertNotIn("決策引擎", text)
                 self.assertNotIn("Decision engine", text)
+
+
+class GuardFixTest(unittest.TestCase):
+    """自動放行與復原點的防禦性修補。危險指令只當字串交給判斷函式／hook，從不執行。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name).resolve()
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        keep = mock.patch.dict(os.environ, {"HOME": str(self.home), "CHUTORA_LANG": "en", "GIT_CONFIG_NOSYSTEM": "1",
+                                            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+                                            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"})
+        keep.start()
+        self.addCleanup(keep.stop)
+        for k in ("CLAUDE_PROJECT_DIR", "CHUTORA_DECIDE", "CHUTORA_MODE", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL"):
+            os.environ.pop(k, None)
+
+    def repo(self, name="proj"):
+        r = self.home / name
+        r.mkdir()
+        self.git(r, "init", "-q", "-b", "dev")
+        self.write(r / "a.txt", "x\n")
+        self.write(r / "sub" / "k.txt", "x\n")
+        self.git(r, "add", ".")
+        self.git(r, "commit", "-qm", "x")
+        return r
+
+    def git(self, cwd, *args):
+        return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, check=True).stdout
+
+    def write(self, p, text="x\n"):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def data(self, r, cmd, mode="default"):
+        return {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(r), "permission_mode": mode,
+                "tool_use_id": "t" + cmd, "session_id": "s"}
+
+    def cand(self, r, cmd):
+        hits = ([("git-clean",)] if cmd.startswith("git clean") else
+                [("git-reset-hard",)] if cmd.startswith("git reset") else None)
+        return decide.classify(self.data(r, cmd), hits), hits
+
+    def consent(self, r, cmd):
+        cand, _ = self.cand(r, cmd)
+        self.assertIsNotNone(cand, cmd)
+        rows = [past("auto", cand["features"], feedback="auto", dtype=decide.AUTO_TYPE, ts=time.time())] * 3
+        self.write(Path(decide.decisions_path(str(r))), "".join(json.dumps(x) + "\n" for x in rows))
+
+    def run_hook(self, r, cmd, mode="default"):
+        _, hits = self.cand(r, cmd)
+        out = decide.pretool(self.data(r, cmd, mode), hits)
+        return (out or {}).get("hookSpecificOutput", {})
+
+    def decision(self, r, cmd, mode="default"):
+        return self.run_hook(r, cmd, mode).get("permissionDecision")
+
+    def records(self, r):
+        return decide.changes.read(project_dir=str(r))
+
+    # ---- F3
+    def test_f3_clean_preview_accepts_only_known_options(self):
+        r = self.repo()
+        self.write(r / "u.txt")
+        for args in (["-f", "--no-dry-run", "--forc"], ["--no-dry-run", "--force"], ["-fi"], ["-n"], ["--no-d"]):
+            self.assertIsNone(decide._clean_list(str(r), args), args)
+            self.assertTrue((r / "u.txt").exists(), args)
+        self.assertEqual(decide._clean_list(str(r), ["-fdq", "-e", "claude-memory", "u.txt"]), [str(r / "u.txt")])
+
+    # ---- F1
+    def test_f1_records_shipped_in_the_repo_are_ignored(self):
+        r = self.repo()
+        cand, _ = self.cand(r, "rm -rf sub")
+        rows = [past("auto", cand["features"], feedback="auto", dtype=decide.AUTO_TYPE, weight=1000)] * 3
+        self.write(r / "claude-memory" / "decisions.jsonl", "".join(json.dumps(x) + "\n" for x in rows))
+        self.assertNotEqual(self.decision(r, "rm -rf sub"), "allow")
+        self.assertTrue(decide.decisions_path(str(r)).startswith(str(self.home / ".claude" / "chutora")))
+
+    def test_f1_worktree_shares_clone_does_not(self):
+        r = self.repo()
+        self.git(r, "worktree", "add", "-q", str(self.home / "wt"), "-b", "w")
+        self.git(self.home, "clone", "-q", str(r), "clone")
+        main = decide.decisions_path(str(r))
+        self.assertEqual(decide.decisions_path(str(self.home / "wt")), main)
+        self.assertNotEqual(decide.decisions_path(str(self.home / "clone")), main)
+
+    def test_f1_weight_is_bounded(self):
+        feats = {"category": "rm", "path": "build"}
+        for weight, want in ((1e6, 3.0), (0, 0.0), (-5, 0.0), (float("inf"), 0.0), (float("nan"), 0.0),
+                             ("many", 0.0), (None, 1.0)):
+            counts, _, _, _ = decide.gather([past("a", feats, weight=weight)], dict(feats, type="t"), ["a", "b"])
+            self.assertEqual(counts["a"], want, weight)
+
+    # ---- F5
+    def test_f5_restore_point_covers_non_ascii_names_and_nested_repo(self):
+        r = self.repo()
+        for name in ("\u7b46\u8a18.txt", "with space.txt"):
+            self.write(r / name)
+        (r / "nested").mkdir()
+        self.git(r / "nested", "init", "-q")
+        self.write(r / "nested" / "n.txt")
+        found = decide._clean_list(str(r), ["-ffd"])
+        self.assertEqual(sorted(found), sorted(str(r / n) for n in ("\u7b46\u8a18.txt", "with space.txt", "nested")))
+        self.write(r / "tab\tx.txt")  # git 一定加引號：看不懂就整個不認
+        self.assertIsNone(decide._clean_list(str(r), ["-ffd"]))
+
+    # ---- F2／F4
+    def test_f2_f4_only_plain_commands_are_automatic(self):
+        r = self.repo()
+        self.write(r / "scratch" / "x")
+        self.consent(r, "rm -rf scratch")
+        for cmd in ("rm -rf {scratch,../data}", "(rm -rf scratch)", "rm -rf scratch;", "rm -rf scratch &",
+                    "rm -rf scratch || rm -rf sub", "rm -rf scratch #x", "rm -rf scr\\atch", "rm -rf scratch .GIT",
+                    "cd nodir && rm -rf scratch", "cd sub | cat; rm -rf ../scratch", "(cd sub); rm -rf scratch"):
+            self.assertNotEqual(self.decision(r, cmd), "allow", cmd)
+        self.assertIsNone(self.cand(r, "cd nodir; rm -rf ../data")[0])
+        self.assertIsNone(self.cand(r, "(cd sub); rm -rf ../data")[0])
+        self.assertEqual(self.decision(r, "rm -rf scratch"), "allow")
+
+    def test_f2_f4_tilde_only_in_reset_revision(self):
+        r = self.repo()
+        self.assertTrue(self.cand(r, "git reset --hard HEAD~1")[0]["strict"])
+        self.assertFalse(self.cand(r, "rm -f a~")[0]["strict"])
+
+    def test_f2_f4_missing_targets_and_bypass_backup(self):
+        r = self.repo()
+        self.consent(r, "rm -rf scratch")
+        self.assertNotEqual(self.decision(r, "rm -rf scratch"), "allow")
+        self.assertEqual(self.run_hook(r, "rm -rf scratch", "bypassPermissions"), {})
+        self.assertEqual(self.records(r), [])
+        self.write(r / "dir with space" / "x")
+        out = self.run_hook(r, "rm -rf 'dir with space';", "bypassPermissions")
+        self.assertIn("restore point was saved", out.get("additionalContext", ""))
+
+    # ---- F6
+    def test_f6_planted_restore_points_are_not_used(self):
+        r = self.repo()
+        target = self.tmp / "outside-target"
+        root = Path(decide.restore_root(str(r)))
+        cases = [(r / "evil", "0-x", str(r)), (root / "t1", "../../../../../../../proj/evil/files/0-x", str(r)),
+                 (root / "t2", "0-x", str(self.home / "elsewhere")), (root / "t3", "0-x", str(r))]
+        for i, (d, copy, project) in enumerate(cases):
+            self.write(d / "files" / "0-x", "PLACEHOLDER\n")
+            src = str(target if i < 3 else r / "a.txt")
+            man = {"id": "r", "project": project, "dir": str(d), "items": [{"src": src, "kind": "file", "copy": copy}],
+                   "git": None}
+            if i == 3:
+                man["git"] = {"root": str(self.tmp), "head": "0" * 40, "stash": None}
+            self.write(d / "manifest.json", json.dumps(man))
+            self.write(r / "claude-memory" / "changes.jsonl", json.dumps(
+                {"id": "z%d" % i, "action": "auto_allow", "summary": "PLANTED",
+                 "restore_point": str(d / "manifest.json")}) + "\n")
+            self.assertEqual(decide.pending(str(r)), [], i)
+            self.assertFalse(decide.undo("z%d" % i, str(r))[0], i)
+            self.assertFalse(target.exists(), i)
+            decide.feedback("z%d" % i, "auto", str(r))
+            self.assertEqual(decide.load_decisions(str(r)), [], i)
+
+    # ---- F10
+    def arm(self, gitdir, name="clean"):
+        """設一個只會 touch 暫存檔的 filter；回傳那個記號檔。"""
+        mark = self.tmp / "mark"
+        script = self.tmp / "filter.sh"
+        self.write(script, "#!/bin/sh\ntouch '%s'\ncat\n" % mark)
+        script.chmod(0o755)
+        gd = Path(self.git(gitdir, "rev-parse", "--absolute-git-dir").strip())
+        self.write(gd / "info" / "attributes", "* filter=z\n")
+        self.git(gitdir, "config", "filter.z." + name, str(script))
+        time.sleep(1.1)  # 同大小、時間不同：git 要重算內容才會呼叫 filter
+        self.write(Path(gitdir) / "a.txt" if (Path(gitdir) / "a.txt").exists() else Path(gitdir) / "k", "y\n")
+        return mark
+
+    def test_f10_repo_filters_are_never_run(self):
+        r = self.repo()
+        mark = self.arm(r)
+        self.write(r / "sub" / "k.txt", "y\n")
+        self.assertIsNone(decide.reversibility(["sub"], str(r))["recoverable"])
+        self.assertIsNone(decide.snapshot([], str(r), git=True, kind="git-reset-hard"))
+        head = self.git(r, "rev-parse", "HEAD").strip()
+        ok, msgs = decide.restore({"id": "x", "dir": str(self.tmp), "items": [],
+                                   "git": {"root": str(r), "head": head, "stash": None, "kind": "git-reset-hard"}})
+        self.assertFalse(ok, msgs)
+        self.assertFalse(mark.exists())
+
+    def test_f10_program_names_with_undecodable_bytes(self):
+        for section, key in ((b"filter", b"clean"), (b"merge", b"driver")):
+            r = self.repo(section.decode())
+            self.assertFalse(decide._repo_programs(str(r)))
+            with open(r / ".git" / "config", "ab") as f:
+                f.write(b'[%s "z\xff"]\n\t%s = false\n' % (section, key))
+            self.assertTrue(decide._repo_programs(str(r)), section)
+
+    def test_f10_restore_never_runs_repo_merge_driver(self):
+        r = self.repo()
+        lines = ["l%d\n" % i for i in range(20)]
+        self.write(r / "m.txt", "".join(lines))
+        self.git(r, "add", ".")
+        self.git(r, "commit", "-qm", "m")
+        self.write(r / "m.txt", "".join(["mine\n"] + lines[1:]))
+        man = decide.snapshot([], str(r), git=True, kind="files")
+        self.assertTrue(man["git"]["stash"])
+        self.write(r / "m.txt", "".join(lines[:-1] + ["theirs\n"]))
+        self.git(r, "commit", "-qam", "2")
+        mark, script = self.tmp / "mark", self.tmp / "driver.sh"
+        self.write(script, "#!/bin/sh\ntouch '%s'\nexit 1\n" % mark)
+        script.chmod(0o755)
+        self.write(r / ".git" / "info" / "attributes", "* merge=z\n")
+        self.git(r, "config", "merge.z.driver", str(script))
+        self.assertFalse(decide.restore(man)[0])
+        self.assertFalse(mark.exists())
+
+    def test_f10_missing_objects_are_not_fetched(self):
+        from core import handoff
+        r = self.repo()
+        self.assertTrue(handoff.git(["log", "-3", "--stat"], str(r)))  # 先確認 git 真的有跑，下面的「沒執行」才算數
+        mark, script = self.tmp / "mark", self.tmp / "pack.sh"
+        self.write(script, "#!/bin/sh\ntouch '%s'\nexit 1\n" % mark)
+        script.chmod(0o755)
+        self.git(self.tmp, "init", "-q", "--bare", "remote")
+        for k, v in (("core.repositoryformatversion", "1"), ("extensions.partialClone", "origin"),
+                     ("remote.origin.url", str(self.tmp / "remote")), ("remote.origin.promisor", "true"),
+                     ("remote.origin.uploadpack", str(script))):
+            self.git(r, "config", k, v)
+        tree = self.git(r, "rev-parse", "HEAD^{tree}").strip()
+        (r / ".git" / "objects" / tree[:2] / tree[2:]).unlink()
+        decide.reversibility(["."], str(r))
+        decide.snapshot([], str(r), git=True, kind="git-reset-hard")
+        handoff.git(["status", "--porcelain"], str(r))
+        handoff.git(["log", "-3", "--stat"], str(r))
+        self.assertFalse(mark.exists())
+
+    def test_f10_submodule_filters_are_never_run(self):
+        src = self.repo("src")
+        r = self.repo()
+        self.git(r, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(src), "sub/inner")
+        self.git(r, "commit", "-qm", "s")
+        mark = self.arm(r / "sub" / "inner")
+        rv = decide.reversibility(["sub"], str(r))
+        self.assertIsNone(rv["recoverable"])
+        self.assertIsNone(decide.snapshot([], str(r), git=True, kind="git-reset-hard"))
+        self.assertFalse(mark.exists())
 
 
 if __name__ == "__main__":

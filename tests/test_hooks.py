@@ -685,6 +685,59 @@ class SessionStartMemoryTest(SessionStartBase):
             self.assertIn(k, out)
 
 
+class SessionStartSymlinkTest(SessionStartBase):
+    """claude-memory/ 可能來自不可信的 repo：捷徑不能讓專案外（或專案內其他）的檔被帶進開場。"""
+
+    def setUp(self):
+        super().setUp()
+        self.mark_done()
+        self.out = self.tmp / "outside"
+        self.out.mkdir()
+        for n in ("MEMORY.md", "handoff.md", "handoff-auto.md"):
+            (self.out / n).write_text(f"<!-- time: 2026-01-01 00:00 -->\nOUTSIDE_{n}\n")
+        self.mem = self.proj / "claude-memory"
+
+    def test_symlinked_files_are_not_read(self):
+        self.mem.mkdir()
+        (self.proj / ".env").write_text("INSIDE_ENV_MARKER\n")
+        (self.mem / "MEMORY.md").symlink_to(self.proj / ".env")
+        for n in ("handoff.md", "handoff-auto.md"):
+            (self.mem / n).symlink_to(self.out / n)
+        for lang, word in (("zh", "捷徑"), ("en", "symlink")):
+            out = self.run_hook(CHUTORA_LANG=lang).stdout
+            self.assertNotIn("OUTSIDE_", out)
+            self.assertNotIn("INSIDE_ENV_MARKER", out)
+            self.assertNotIn("handoff-auto.md（", out)
+            self.assertNotIn("Auto handoff snapshot", out)
+            self.assertNotIn("自動交接快照", out)
+            lines = [ln for ln in out.splitlines() if word in ln and "claude-memory" in ln]
+            self.assertEqual(len(lines), 1, out)
+            for n in ("MEMORY.md", "handoff.md", "handoff-auto.md"):
+                self.assertIn(n, lines[0])
+            self.assertNotIn(str(self.out), lines[0])
+            self.assertNotIn(".env", lines[0])
+
+    def test_folder_pointing_outside_is_ignored(self):
+        self.mem.symlink_to(self.out)
+        tp, _ = self.auto_memory()
+        out = self.run_hook(stdin=self.payload(tp)).stdout
+        self.assertNotIn("OUTSIDE_", out)
+        self.assertNotIn(str(self.mem), out)
+        self.assertIn("AUTO_HANDOFF_MARKER", out)  # 當作沒有 claude-memory/，既有退路照常
+
+    def test_folder_inside_project_and_odd_project_paths_still_work(self):
+        real = self.proj / "docs" / "mem"
+        real.mkdir(parents=True)
+        (real / "handoff.md").write_text("INSIDE_HANDOFF\n")
+        self.mem.symlink_to(real)
+        alias = self.tmp / "alias"
+        alias.symlink_to(self.proj)
+        for p in (self.proj, str(self.proj) + "/", alias):
+            self.proj = p
+            self.assertIn("INSIDE_HANDOFF", self.run_hook().stdout, str(p))
+            self.proj = self.tmp / "proj"
+
+
 if __name__ == "__main__":
     unittest.main()
 

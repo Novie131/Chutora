@@ -22,6 +22,7 @@ import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from core.paths import ignore_generated, memory_dir  # noqa: E402
 from core.redact import short  # noqa: E402
 
 FIELDS = ("id", "ts", "action", "summary", "restore_point", "notified", "user_response", "source", "session")
@@ -37,9 +38,11 @@ def auto_memory_dir(project_dir, transcript_path=None):
 
 def changes_path(project_dir=None, transcript_path=None):
     pd = os.path.abspath(project_dir or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
-    mem = os.path.join(pd, "claude-memory")
-    if os.path.isdir(mem):
-        return os.path.join(mem, "changes.jsonl")
+    mem = memory_dir(pd)
+    if mem:
+        p = os.path.join(mem, "changes.jsonl")
+        if not os.path.islink(p):
+            return p
     return os.path.join(auto_memory_dir(pd, transcript_path), "changes.jsonl")
 
 
@@ -48,8 +51,14 @@ def _now():
 
 
 def _append(path, obj):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "a", encoding="utf-8") as f:
+    d = os.path.dirname(path)
+    os.makedirs(d, exist_ok=True)
+    if os.path.basename(d) == "claude-memory":
+        ignore_generated(d)
+    if os.path.islink(path):  # Windows 沒有 O_NOFOLLOW
+        raise OSError("symlink: " + path)
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(path, flags, 0o600), "a", encoding="utf-8") as f:
         f.write(json.dumps(obj, ensure_ascii=False) + "\n")
 
 
@@ -84,6 +93,8 @@ def read(*, project_dir=None, transcript_path=None, path=None, limit=None, actio
     """讀回所有紀錄（更新已合併），舊到新；壞掉的行略過。limit 取最後幾筆。"""
     p = path or changes_path(project_dir, transcript_path)
     items, order = {}, []
+    if os.path.islink(p):
+        return []
     try:
         with open(p, encoding="utf-8", errors="replace") as f:
             for line in f:

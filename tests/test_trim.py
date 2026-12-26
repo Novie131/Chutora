@@ -288,6 +288,19 @@ class TrimTest(unittest.TestCase):
             self.run_hook("npm install", log, tool_use_id=f"toolu_{i:03d}")
         self.assertEqual(len(list((self.conf / "raw").glob("*.log"))), 50)
 
+
+    @unittest.skipIf(os.name == "nt", "POSIX 權限")
+    def test_raw_is_private_and_unmasked(self):
+        d = self.conf / "raw"
+        d.mkdir(parents=True)
+        os.chmod(d, 0o755)
+        new = self.new_output(self.run_hook("npm install", npm_install_log() + "\npassword=hunter22",
+                                            tool_use_id="toolu_p"))
+        raw = d / "toolu_p.log"
+        self.assertIn(str(raw), new["stdout"])
+        self.assertEqual((d.stat().st_mode & 0o777, raw.stat().st_mode & 0o777), (0o700, 0o600))
+        self.assertIn("password=hunter22", raw.read_text())
+
     def test_stats_accumulate(self):
         log = npm_install_log()
         self.run_hook("npm install", log, tool_use_id="a")

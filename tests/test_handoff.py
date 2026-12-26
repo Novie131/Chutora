@@ -165,5 +165,56 @@ class ToolTest(unittest.TestCase):
             self.assertNotIn("Traceback", err)
 
 
+class SafeHandoffTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(os.path.realpath(tmp.name))
+
+    def test_predictable_tmp_name_is_not_followed(self):
+        victim = self.tmp / "victim"
+        victim.write_text("keep")
+        p = self.tmp / "n.md"
+        (self.tmp / ("n.md.%d.tmp" % os.getpid())).symlink_to(victim)
+        handoff.write(str(p), "new")
+        self.assertEqual((victim.read_text(), p.read_text()), ("keep", "new"))
+
+    @unittest.skipIf(os.name == "nt", "假程式用 sh 寫")
+    def test_untrusted_git_config_runs_nothing(self):
+        """不可信 repo 的 .git 設定與 hook 不能讓我們跑 git 時執行程式。假程式只 touch 一個暫存檔。"""
+        import decide
+        repo, marker = self.tmp / "repo", self.tmp / "ran"
+        prog = self.tmp / "prog.sh"
+        prog.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n")
+        prog.chmod(0o755)
+
+        def git(*a, **kw):
+            return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                                  check=True, capture_output=True, text=True, **kw).stdout.strip()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / "f").write_text("1")
+        git("add", "f")
+        git("commit", "-qm", "c")
+        body = git("cat-file", "commit", "HEAD")
+        head, _, msg = body.partition("\n\n")
+        sig = "gpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----"
+        sha = git("hash-object", "-t", "commit", "-w", "--stdin", input=f"{head}\n{sig}\n\n{msg}\n")
+        git("update-ref", "HEAD", sha)
+        git("config", "core.fsmonitor", str(prog))
+        git("config", "log.showSignature", "true")
+        git("config", "gpg.program", str(prog))
+        hook = repo / ".git" / "hooks" / "reference-transaction"
+        hook.write_text(prog.read_text())
+        hook.chmod(0o755)
+        calls = {"handoff log": lambda: handoff.git(["log", "-1", "--pretty=format:%h %s"], str(repo)),
+                 "handoff status": lambda: handoff.git(["status", "--porcelain"], str(repo)),
+                 "decide status": lambda: decide._git(str(repo), "status", "--porcelain"),
+                 "decide log": lambda: decide._git(str(repo), "log", "-1"),
+                 "decide update-ref": lambda: decide._git(str(repo), "update-ref", "refs/x/y", sha)}
+        for name, call in calls.items():
+            call()
+            self.assertFalse(marker.exists(), name)
+
+
 if __name__ == "__main__":
     unittest.main()
