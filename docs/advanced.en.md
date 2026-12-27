@@ -451,7 +451,7 @@ chutora/
 ├── plugins/agent-board/              ← subagent board mod (optional)
 ├── plugins/reply-detail/             ← reply format mod (optional)
 ├── tools/                            ← commands any AI tool can run without the plugin: slim.py, handoff.py, verify.py
-├── bench/                            ← token benchmark: run.py, tasks.json, fixtures/
+├── bench/                            ← token benchmark: run.py, tasks.json, fixtures/; security/ (security review evals)
 ├── docs/
 │   ├── spec.md                       ← architecture design and implementation appendix (Traditional Chinese)
 │   └── ...                           ← deployment and publishing notes (Traditional Chinese only)

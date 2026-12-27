@@ -6,3 +6,6 @@ __pycache__/
 
 # token benchmark 的輸出（bench/run.py）
 bench/results/
+
+# 安全審查考題的輸出（bench/security/run.py）
+bench/security/results/

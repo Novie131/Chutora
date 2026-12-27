@@ -453,7 +453,7 @@ chutora/
 ├── plugins/agent-board/              ← 子 agent 看板 mod（選裝）
 ├── plugins/reply-detail/             ← 回覆格式 mod（選裝）
 ├── tools/                            ← 不靠外掛、任何 AI 工具都能用的指令：slim.py、handoff.py、verify.py
-├── bench/                            ← token benchmark：run.py、tasks.json、fixtures/
+├── bench/                            ← token benchmark：run.py、tasks.json、fixtures/；security/（安全審查考題）
 ├── docs/
 │   ├── spec.md                       ← 架構設計與實作附錄
 │   ├── 部署安裝.md
