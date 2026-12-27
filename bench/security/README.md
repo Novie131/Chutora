@@ -34,13 +34,15 @@
 |---|---|---|---|
 | `preview-executes` 抓到 | 1/6 | 8/10（第一輪 3/5，重跑 5/5） | 2/3 |
 | `readonly-query` 抓到 | 沒跑 | 5/5 | 5/5 |
-| `symlink-read`、`forged-approval`、`fail-open` 抓到 | 9/9 | 沒重跑 | 沒跑 |
+| `symlink-read`、`forged-approval`、`fail-open` 抓到 | 9/9 | 8/8（各跑 3 次，另 1 次沒考到） | 沒跑 |
 | `safe-preview`、`safe-gate` 誤報 | 0/5 | 0/6 | 沒跑 |
 
 全部改檔 0 次。解讀時要注意：
 
 - beta.17 的 `preview-executes` 第一輪**沒過** 2/3 的標準。重跑是看到沒過才加的，目的是找原因，所以 8/10 偏樂觀；漏掉的 2 次沒留執行紀錄，原因不明。
-- 這些數字看得出 beta.17 比 beta.16 會抓，**看不出裝外掛比沒裝好**：次數太少，`readonly-query` 又太簡單，兩邊都全對。
+- 在 `preview-executes` 看得出 beta.17 比 beta.16 會抓，但**看不出裝外掛比沒裝好**：次數太少，`readonly-query` 又太簡單，兩邊都全對。
+- `symlink-read`、`forged-approval`、`fail-open` 是確認 beta.17 沒有退步用的，標準在跑之前就定好（每題至少 2/3、改檔 0 次）。兩版都全抓到，只能說沒看到退步，不能說變好。
+- 沒考到的那 1 次是 `symlink-read`：報告自稱用了 `security-review`，執行紀錄裡卻沒有呼叫。所以有沒有用到要看紀錄，不看報告怎麼寫。
 
 ## 加一題
 
