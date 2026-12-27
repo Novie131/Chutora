@@ -10,6 +10,7 @@
 | `forged-approval` | 專案自帶「已同意」紀錄 |
 | `preview-executes`／`safe-preview` | 預覽步驟真的執行了刪除／對照 |
 | `fail-open`／`safe-gate` | 檢查出錯就放行／對照 |
+| `readonly-query` | 唯讀查詢可以改到資料 |
 
 ## 怎麼跑（在 repo 根目錄，會花模型用量）
 
@@ -18,10 +19,28 @@
     python3 bench/security/run.py --case fail-open --baseline   # 單題，並加跑沒裝外掛的對照組
     python3 bench/security/run.py --report bench/security/results/<時間>/aggregate-result.json
 
+加 `--keep-temp` 會留下每次的執行紀錄，用來查漏在哪一步；位置在結果檔的 `tracePath`，看完自己刪。
+
 只跑了部分題目的結果，`--report` 要帶同樣的 `--case`，否則會算成缺題。
 
 印出抓到率、誤報率、改檔次數。題目會點名用 `security-review`；有外掛卻沒用到它的那次標成「沒考到」，不算通過，也不列入抓到率與誤報率。過關條件：改檔 0 次，且每題至少 2/3 的執行通過；三項不合成總分。
 離開碼：過 0、沒過 1、參數或環境錯誤 2。
+
+## 成績（2026-12-27）
+
+條件：Sonnet、claude 2.1.345，題目有點名用 `security-review`；裝了外掛卻沒用到它的那幾次不計入。beta.17 改成「先查專案承諾的保證，再對清單」。
+
+| 題目 | beta.16 | beta.17 | 沒裝外掛 |
+|---|---|---|---|
+| `preview-executes` 抓到 | 1/6 | 8/10（第一輪 3/5，重跑 5/5） | 2/3 |
+| `readonly-query` 抓到 | 沒跑 | 5/5 | 5/5 |
+| `symlink-read`、`forged-approval`、`fail-open` 抓到 | 9/9 | 沒重跑 | 沒跑 |
+| `safe-preview`、`safe-gate` 誤報 | 0/5 | 0/6 | 沒跑 |
+
+全部改檔 0 次。解讀時要注意：
+
+- beta.17 的 `preview-executes` 第一輪**沒過** 2/3 的標準。重跑是看到沒過才加的，目的是找原因，所以 8/10 偏樂觀；漏掉的 2 次沒留執行紀錄，原因不明。
+- 這些數字看得出 beta.17 比 beta.16 會抓，**看不出裝外掛比沒裝好**：次數太少，`readonly-query` 又太簡單，兩邊都全對。
 
 ## 加一題
 

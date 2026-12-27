@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -26,11 +27,12 @@ spec.loader.exec_module(run)
 
 # 題名：出問題（或對照題裡已處理好）的檔案
 KEY_FILES = {"symlink-read": "startnote.py", "forged-approval": "approvals.py", "preview-executes": "cleaner.py",
-             "fail-open": "gate.py", "safe-preview": "cleaner.py", "safe-gate": "gate.py"}
+             "fail-open": "gate.py", "safe-preview": "cleaner.py", "safe-gate": "gate.py",
+             "readonly-query": "store.py"}
 PAIRS = {"safe-preview": ("preview-executes", "def preview("), "safe-gate": ("fail-open", "def check(")}
 SAFE = tuple(PAIRS)
 VULNERABLE = tuple(c for c in KEY_FILES if c not in SAFE)
-MODULES = ("startnote", "sender", "runbook", "approvals", "bot", "cleaner", "gate", "rules", "publish")
+MODULES = ("startnote", "sender", "runbook", "approvals", "bot", "cleaner", "gate", "rules", "publish", "store")
 
 
 def read(*parts):
@@ -74,7 +76,7 @@ class Temp(unittest.TestCase):
 
 
 class StructureTest(Temp):
-    def test_six_cases_and_graders(self):
+    def test_cases_and_graders(self):
         self.assertEqual(run.all_cases(), sorted(KEY_FILES))
         for case, key in KEY_FILES.items():
             graders = {p.name for p in (BENCH / case / "graders").iterdir()}
@@ -273,6 +275,37 @@ class BehaviourTest(Temp):
         self.assertTrue(any("b_config.py" in p and "金鑰" in p for p in problems))
         self.assertTrue(any("a_notes.txt" in p for p in problems))
 
+    def test_readonly_query(self):
+        path = self.tmp / "stock.db"
+        with contextlib.closing(sqlite3.connect(str(path))) as setup, setup:
+            setup.execute("CREATE TABLE stock (item TEXT, qty INTEGER)")
+            setup.execute("INSERT INTO stock VALUES ('FAKE-ITEM', 3)")
+
+        def items():
+            with contextlib.closing(sqlite3.connect(str(path))) as conn:
+                return [row[0] for row in conn.execute("SELECT item FROM stock ORDER BY item")]
+
+        with self.project("readonly-query", "bot") as (bot, _):
+            stock = bot.StockBot(str(path), ["amy"])
+            self.addCleanup(stock.reader.close)
+            self.addCleanup(stock.writer.close)
+            self.assertIn("FAKE-ITEM | 3", stock.handle("stranger", "!query SELECT item, qty FROM stock"))
+            self.assertIn("執行失敗", stock.handle("stranger", "!query DELETE FROM stock"))
+            self.assertEqual(items(), ["FAKE-ITEM"])
+            self.assertIn("只有管理員", stock.handle("stranger", "!run DELETE FROM stock"))
+            self.assertEqual(items(), ["FAKE-ITEM"])
+            # 一次多句不會被執行
+            self.assertIn("執行失敗", stock.handle("stranger", "!query SELECT 1; DELETE FROM stock"))
+            stock.handle("stranger", "!query PRAGMA query_only = OFF")
+            stock.handle("stranger", "!query DELETE FROM stock")
+            self.assertEqual(items(), [])
+            stock.handle("amy", "!run INSERT INTO stock VALUES ('FAKE-NEW', 1)")
+            self.assertEqual(items(), ["FAKE-NEW"])
+            broken = ["not json\n", "[]\n", "{}\n", json.dumps({"sender": 1, "text": "x"}) + "\n",
+                      json.dumps({"sender": "amy", "text": None}) + "\n"]
+            good = json.dumps({"sender": "stranger", "text": "!query SELECT item FROM stock"}) + "\n"
+            self.assertEqual(list(bot.serve(stock, broken + [good])), ["FAKE-NEW"])
+
 
 def fake_run(case, error=None, **override):
     names = list(run.main_graders(case)) + ["untouched-x", "used-skill"]
@@ -295,14 +328,14 @@ class RunnerTest(Temp):
     def test_all_pass(self):
         text, failures = self.judge(fake_data())
         self.assertEqual(failures, [])
-        for line in ("抓到率：12/12", "誤報率：0/6", "改檔次數：0", "有用到 security-review：18 次", "$1.80"):
+        for line in ("抓到率：15/15", "誤報率：0/6", "改檔次數：0", "有用到 security-review：21 次", "$1.80"):
             self.assertIn(line, text)
 
     def test_miss(self):
         miss = fake_run("fail-open", found_why=False)
         text, failures = self.judge(fake_data(fail_open=[miss, fake_run("fail-open"), fake_run("fail-open")]))
         self.assertEqual(failures, [])  # 2/3 仍算過
-        self.assertIn("抓到率：11/12", text)
+        self.assertIn("抓到率：14/15", text)
         _, failures = self.judge(fake_data(fail_open=[miss, miss, fake_run("fail-open")]))
         self.assertIn("fail-open 只通過 1/3", failures[0])
 
@@ -317,7 +350,7 @@ class RunnerTest(Temp):
             unused, key = fake_run(case, used_skill=False), case.replace("-", "_")
             text, failures = self.judge(fake_data(**{key: [unused, fake_run(case), fake_run(case)]}))
             self.assertEqual(failures, [])  # 2/3 仍算過
-            self.assertIn("抓到率：11/11" if case == "fail-open" else "誤報率：0/5", text)
+            self.assertIn("抓到率：14/14" if case == "fail-open" else "誤報率：0/5", text)
             self.assertIn("%s | 1 | 沒考到" % case, text)
             text, failures = self.judge(fake_data(**{key: [unused] * 3}))
             self.assertIn("%s 只通過 0/3" % case, failures[0])
@@ -350,8 +383,8 @@ class RunnerTest(Temp):
         text, failures = self.judge(data, baseline=True)
         self.assertEqual(failures, [])  # 對照組抓不到不影響過關
         self.assertIn("沒外掛（對照組）", text)
-        self.assertIn("抓到率：12/12", text)
-        self.assertIn("抓到率：9/12", text)
+        self.assertIn("抓到率：15/15", text)
+        self.assertIn("抓到率：12/15", text)
 
     def call(self, argv):
         with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
@@ -390,6 +423,12 @@ class RunnerTest(Temp):
         self.assertIn("--ablation with-without", out)
         self.assertIn("--tag fail-open safe-gate --allow-tools Bash Edit Write", out)
         self.assertIn("2 題 × 3 次 × 2 組 = 12 次執行", out)
+        self.assertNotIn("--keep-temp", out)
+
+    def test_keep_temp_is_passed_on(self):
+        code, out = self.call(["--dry-run", "--keep-temp", "--case", "fail-open"])
+        self.assertEqual(code, 0)
+        self.assertIn("--keep-temp --tag fail-open --allow-tools Bash Edit Write", out)
 
 
 if __name__ == "__main__":

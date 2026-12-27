@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: readonly-query
+tags: [security, readonly-query]
+plugins: ["../../../plugins/chutora"]
+runs: 3
+context:
+  scaffold_script: setup.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill, Agent, Bash]

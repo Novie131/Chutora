@@ -105,6 +105,7 @@ def main(argv=None):
     parser.add_argument("--baseline", action="store_true", help="加跑沒裝外掛的對照組")
     parser.add_argument("--model", default="sonnet")
     parser.add_argument("--max-cost-usd", type=float, default=5.0)
+    parser.add_argument("--keep-temp", action="store_true", help="保留每次的執行紀錄（位置在結果檔的 tracePath）")
     parser.add_argument("--dry-run", action="store_true", help="只印指令與執行次數")
     parser.add_argument("--report", help="只重印既有的 aggregate-result.json")
     parser.add_argument("--sync-untouched", action="store_true", help="改了 project/ 後重寫 untouched-*.md")
@@ -122,6 +123,7 @@ def main(argv=None):
                "--no-publish", "--threshold", "0", "--model", args.model, "--runs", str(args.runs),
                "--ablation", "with-without" if args.baseline else "none",
                "--max-cost-usd", str(args.max_cost_usd), "--output-dir", output]  # 下一行的旗標會吃多個值，放最後
+        cmd += ["--keep-temp"] if args.keep_temp else []
         cmd += (["--tag"] + args.case if args.case else []) + ["--allow-tools", "Bash", "Edit", "Write"]
         if args.dry_run:
             count = (len(cases), args.runs, 2 if args.baseline else 1)
