@@ -24,6 +24,9 @@ NEW_CASE = {
     "pinned": [],  # 指定過的檔名（含退回單裡合格的），重填只能加
     "missing_old_rejected": 0, "form_rejected": 0, "refills": 0,
     "bounced": False, "check_bounced": False, "bounced_on_run": False, "fixed_after_bounce": None,
+    "old_tried": False,  # 這件事填過舊值（不管那次收了沒）
+    "names_told": [],  # 提醒過「這個名稱會留著」的
+    "unscanned": "",  # 點名卻沒掃的提醒，收工結果第二行
 }
 NEW_SESSION = {"turn": 0, "next_case": 0, "told": False, "unavailable": None, "bounced_turn": None, "case": None}
 
