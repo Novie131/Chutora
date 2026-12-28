@@ -9,6 +9,7 @@
 - 換掉一個值或名稱後，執行 `python3 tools/verify.py --old 舊值 --goal "需求原文"`，直到列出的每一行都已改好，或已說明為什麼無關。它不看測試與文件，這兩處另外搜一次舊值。
 - 外掛與 `tools/` 的 Python 只用標準庫、相容 3.8，因為跑的是使用者電腦上現成的 python3。
 - README 與 `docs/` 的中英文版一起改；效果數字只寫實測過的，並附上測試條件。
+- Spec 放 `claude-memory/briefs/`，第一行 `# Spec：…`，第二行 `狀態：**定案**`；還在討論就寫 `狀態：草稿`。合併 PR 時，同一個指令接著跑 `gh pr view <號碼> --json state`。清空提醒靠這些寫法辨認。
 - 收到 spec_clear 的清空提醒時，視為使用者已要求清空這個主對話：更新 handoff.md、講完結論後呼叫 clear_session（self）。
 
 ## 完成
