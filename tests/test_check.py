@@ -114,7 +114,7 @@ class Scanning(CheckCase):
         p = self.started({"misc.py": "PORT = 50\n"})
         self.do_it(p)
         stop = p.stop()
-        self.assertLetThrough(stop, "範圍未完整確認")
+        self.assertLetThrough(stop, "通過，有同值行")
         self.assertIn("另有 1 行只是剛好同值", stop.message)
 
         p = self.started({"misc.py": 'PORT = 50\nLABEL = "50元"\n'})

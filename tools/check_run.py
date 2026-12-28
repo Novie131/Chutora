@@ -406,7 +406,7 @@ def run_goal(goal, cwd, timeout):
             last = (err.strip().splitlines() or [""])[-1].strip()
             return "unknown", "找不到指令或沒有執行權限：{}".format(last), ""
         why = "結束代碼 {}，預期 {}".format(code, goal["exit"])
-    elif goal["contains"] is not None and goal["contains"] not in out:
+    elif goal["contains"] is not None and goal["contains"] not in out + "\n" + err:  # unittest 的 OK 在 stderr
         why = "輸出裡沒有「{}」".format(goal["contains"])
     elif goal["stdout"] is not None and out.strip() != goal["stdout"].strip():
         why = "輸出不是「{}」".format(goal["stdout"].strip())

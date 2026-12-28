@@ -11,7 +11,7 @@ SLOW_AFTER = 30  # 全套給了至少這麼多秒還沒跑完，才准指定只�
 
 def words(data, key):
     value = data.get(key)
-    if value == NONE:
+    if value in (NONE, [NONE]):
         return []
     if isinstance(value, list) and value and all(isinstance(x, str) and x.strip() for x in value):
         return [x.strip() for x in value]
@@ -54,7 +54,8 @@ def parse(raw):
         for item in items if isinstance(items, list) else [None]:
             pair = (item.get("value"), item.get("reason")) if isinstance(item, dict) else (None, None)
             if not all(isinstance(x, str) and x.strip() for x in pair):
-                raise Bad("「skip_old」每一項都要有 value 和 reason")
+                raise Bad('「skip_old」每一項都要有 value 和 reason，格式：'
+                          '[{"value": "50", "reason": "為什麼不用掃"}]')
             skipped.append((pair[0].strip(), pair[1].strip()))
     tests = raw.get("tests")
     timeout = raw.get("timeout")
@@ -135,7 +136,10 @@ def covers(form, value):
 def form_usage(session_id, invoke):
     """填單的指令與格式。"""
     return ("{} open --session {} <<'CHUTORA'\n".format(invoke, shlex.quote(session_id))
-            + '{"old": ["被換掉的舊值或概念詞"], "goal": {"cmd": "分得出做了沒的指令", "contains": "預期輸出（可省略）"}, '
+            + '{"old": ["10"], "skip_old": [{"value": "3", "reason": "只出現在文件裡"}], '
+              '"goal": {"cmd": "分得出做了沒的指令", "contains": "預期輸出（可省略）"}, '
               '"manual": ["程式驗不了、要使用者看的事"]}\n'
               "CHUTORA\n"
+              'old 只填值本身（10、5%、49.99、on_hold），不要填整行程式；會留著的常數名稱不要填，填它的值。'
+              'skip_old 沒有就整格不寫。\n'
               '三格都要寫，沒有就寫 "無"。goal 要現在跑不過、做完才過（預設看 exit 0）；原有測試程式自己找、自己跑。')

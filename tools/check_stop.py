@@ -6,7 +6,8 @@ import os
 import shlex
 import time
 
-from check_form import MAX_TIMEOUT, form_usage, parse
+import check_olds
+from check_form import MAX_TIMEOUT, covers, form_usage, mentioned_olds, parse
 from check_run import (GREEN, NAMES_SHOWN, NONE_FOUND, UNKNOWN, Bad, Snapshot, changed_files, detect, head,
                        is_test_file, is_unittest_discover, judge, line_key, run_goal, run_tests, scan, short_list,
                        tree_of)
@@ -90,14 +91,16 @@ def decide(store, session, case, snap, edited, invoke):
 
     if not changed and not case["failed"]:
         return keep(SILENT)
+    note = "\n" + case["unscanned"] if case["unscanned"] else ""
     if case["failed"] and snap.tree == case["last_tree"]:
-        return keep(message("未通過｜chutora check：檔案沒有新改動，沒有重跑。上次剩下：" + case["remaining"]))
+        first = "未通過｜chutora check：檔案沒有新改動，沒有重跑。"
+        return keep(message(first + note + ("\n" if note else "") + "上次剩下：" + case["remaining"]))
     if case["failed"] and not changed:
         case["last_tree"] = snap.tree
-        return keep(message("未通過｜chutora check：改動已經回到起點，這件事還沒結案；不做了請說「算了」。"))
+        return keep(message("未通過｜chutora check：改動已經回到起點，這件事還沒結案；不做了請說「算了」。" + note))
 
     case["attempt"] += 1
-    report, failures, unknowns, partial, nothing = run_checks(case, form, snap)
+    report, failures, unknowns, seen, nothing = run_checks(case, form, snap)
     try:
         case["last_tree"] = tree_of(case["repo"])  # 測試自己產生的檔不算「有新改動」
     except Bad:
@@ -123,13 +126,24 @@ def decide(store, session, case, snap, edited, invoke):
         result = "未通過"
     elif unknowns or nothing:
         result = "無法確認"
-    elif partial:
+    elif seen["unscanned"]:
+        result = "舊值沒掃"
+    elif seen["partial"]:
         result = "範圍未完整確認"
+    elif seen["same"]:
+        result = "通過，有同值行"
     else:
         result = "通過"
-    if case["bounced"] and result != "無法確認":
-        case["fixed_after_bounce"] = result != "未通過"
-    text = "{}｜chutora check（第 {} 次）".format(result, case["attempt"]) + "".join("\n" + line for line in report)
+    if case["check_bounced"] and result != "無法確認":
+        hits = [h["status"] for h in case["hits"]]
+        repaired = "fixed" in hits or case["bounced_on_run"]
+        case["fixed_after_bounce"] = result != "未通過" and repaired
+        if result != "未通過" and not repaired:
+            report.append("退回後沒有修任何一行，" + ("只標了無關" if "irrelevant" in hits else "是改單後過的"))
+    head_line = "{}｜chutora check（第 {} 次）".format(result, case["attempt"])
+    if case["unscanned"]:
+        report.insert(0, case["unscanned"])
+    text = head_line + "".join("\n" + line for line in report)
     if unknowns:
         text += "\n無法確認的原因：" + "；".join(unknowns)
     case["remaining"] = "；".join(title for title, _ in failures)
@@ -176,12 +190,12 @@ def without_form(store, session, case, changed, edited, may_bounce, invoke):
 
 
 def run_checks(case, form, snap):
-    """回傳 (四格報告, 沒過的 [(標題, 細節)], 無法確認的原因, 有沒有沒查到的範圍, 是不是什麼都沒得查)。"""
+    """回傳 (四格報告, 沒過的 [(標題, 細節)], 無法確認的原因, 舊值查到什麼程度, 是不是什麼都沒得查)。"""
     failures, unknowns = [], []
     tests = check_tests(case, form, failures, unknowns)
     goal = check_goal(case, form, failures, unknowns)
-    old, partial = check_olds(case, form, snap, failures, unknowns)
-    partial = partial or bool(case["picked"])  # 只跑了幾支，最多到「範圍未完整確認」
+    old, seen = scan_olds(case, form, snap, failures, unknowns)
+    seen["partial"] = seen["partial"] or bool(case["picked"])  # 只跑了幾支，最多到「範圍未完整確認」
     manual = "".join("\n   - " + m for m in form["manual"]) or "無"
     touched = [f for f in changed_files(case["repo"], case["base_tree"], snap.tree) if is_test_file(f)]
     report = ["① 舊值：" + old, "② 原有測試：" + tests, "③ 目標：" + goal, "④ 驗不了（請自己看）：" + manual,
@@ -192,7 +206,7 @@ def run_checks(case, form, snap):
         report.append("注意：這張單是改完才補填的")
     report += ["注意：" + note for note in case["notes"]]
     nothing = all(b["status"] == NONE_FOUND for b in case["baseline"]) and not form["goal"] and not form["old"]
-    return report, failures, unknowns, partial, nothing
+    return report, failures, unknowns, seen, nothing
 
 
 def check_tests(case, form, failures, unknowns):
@@ -279,19 +293,33 @@ def check_goal(case, form, failures, unknowns):
     return "無法確認，{}（{}）".format(why, goal["cmd"])
 
 
-def check_olds(case, form, snap, failures, unknowns):
-    """回傳 (第①格的文字, 有沒有沒查到的範圍)。順便把每一行的下場記進 case["hits"]。"""
+def scan_olds(case, form, snap, failures, unknowns):
+    """回傳 (第①格的文字, {unscanned, partial, same})。順便把每一行的下場記進 case["hits"]。"""
+    root, requirement = case["repo"], "\n".join(case["prompts"])
     skipped = "".join("\n   沒掃「{}」：{}".format(v, why) for v, why in form["skipped"])
-    olds = form["old"]
-    partial = bool(skipped) or not olds
-    if not olds:
-        return "無（沒有掃描）" + skipped, partial
-    try:
-        likely, same, touched = scan(case["repo"], snap.index, olds, "\n".join(case["prompts"]), case["base_tree"])
-    except Bad as e:
-        unknowns.append("舊值掃描：{}".format(e))
-        return "無法確認（{}）{}".format(e, skipped), partial
-    left, irrelevant, seen = [], [], []
+    # 名稱還在（起點有定義的檔，定義一個都沒少）：引用它的行不是漏改，不拿去掃
+    names = check_olds.constants(root, case["base_tree"], form["old"], requirement)
+    kept = {}
+    for name, before in names.items():
+        after = check_olds.definitions(root, snap.tree, name)
+        if all(len(after.get(file, ())) >= len(found) for file, found in before.items()):
+            kept[name] = before
+    olds = [old for old in form["old"] if old not in kept]
+    remain = "".join("\n   「{}」名稱還在，引用它的行不算漏改".format(name) for name in kept)
+    seen = {"unscanned": not olds, "same": False,
+            "partial": any(not covers({"old": olds, "skipped": []}, v) for v, _ in form["skipped"])
+            or any(not check_olds.value_covered(defs, olds) for defs in kept.values())}
+    likely, same, touched = [], [], False
+    case["unscanned"] = ""
+    if olds:
+        try:
+            likely, same, touched = scan(root, snap.index, olds, requirement, case["base_tree"])
+        except Bad as e:
+            unknowns.append("舊值掃描：{}".format(e))
+            return "無法確認（{}）{}{}".format(e, remain, skipped), seen
+    case["unscanned"] = unscanned_note(form, olds, requirement)
+    seen["unscanned"] = seen["unscanned"] or bool(case["unscanned"])
+    left, irrelevant, found = [], [], []
     for hit in likely:
         file, line, key = hit["file"], hit["line"], line_key(hit["text"])
         mark = next((i for i in case["ignored"] if i["file"] == file and i["text"] == key), None)
@@ -304,24 +332,50 @@ def check_olds(case, form, snap, failures, unknowns):
         case["hits"] = [h for h in case["hits"] if (h["file"], h["text"]) != (file, key)]
         case["hits"].append({"file": file, "line": line, "old": hit["old"], "text": key,
                              "status": status, "reason": reason})
-        seen.append((file, key))
+        found.append((file, key))
     for h in case["hits"]:
-        if h["status"] == "open" and (h["file"], h["text"]) not in seen:
+        # 換掉舊值重填也掃不到那行，所以要那行真的不在了才算改掉
+        if h["status"] == "open" and (h["file"], h["text"]) not in found and not has_line(root, h["file"], h["text"]):
             h["status"] = "fixed"
 
-    text = "".join("「{}」".format(o) for o in olds)
-    text += "還有 {} 行沒改".format(len(left)) if left else "沒有漏改"
+    if olds:
+        text = "".join("「{}」".format(o) for o in olds)
+        text += "還有 {} 行沒改".format(len(left)) if left else "沒有漏改"
+    else:
+        text = "無（沒有掃描）"
     text += "".join("\n   " + line for line in left)
     if left:
         failures.append(("舊值還有 {} 行沒改".format(len(left)), "\n".join(left)))
     text += "".join("\n   標記無關：" + line for line in irrelevant)
     if same:
-        partial = True
+        seen["same"] = True
         text += "\n   另有 {} 行只是剛好同值，沒有列出".format(len(same))
-    if not likely and not same and not touched:
-        partial = True
+    if olds and not likely and not same and not touched:
+        seen["partial"] = True
         text += "\n   整個專案掃不到，改動裡也沒出現過"
-    return text + skipped, partial
+    return text + remain + skipped, seen
+
+
+def has_line(root, file, key):
+    try:
+        with open(os.path.join(root, file), encoding="utf-8", errors="replace") as f:
+            return any(line_key(line) == key for line in f.read().split("\n"))
+    except OSError:
+        return False
+
+
+def unscanned_note(form, olds, requirement):
+    """需求點名、這次卻沒實際掃到的值。"""
+    values = [v for v, _ in mentioned_olds(requirement) if not covers({"old": olds, "skipped": []}, v)]
+    if not values:
+        return ""
+    reasons = []
+    for value in values:
+        why = next((why for v, why in form["skipped"] if covers({"old": [], "skipped": [(v, why)]}, value)), "單上沒列")
+        if why not in reasons:
+            reasons.append(why)
+    return "注意：需求點名的{}這次沒掃，有沒有漏改要自己看（理由：{}）".format(
+        "、".join("「{}」".format(v) for v in values), "；".join(reasons))
 
 
 def bounce_text(failures, invoke, session_id):

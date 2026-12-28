@@ -35,7 +35,7 @@ class Results(CheckCase):
                    "manual": "無"})
         self.do_it(p)
         stop = p.stop()
-        self.assertLetThrough(stop, "範圍未完整確認")
+        self.assertLetThrough(stop, "舊值沒掃")
         self.assertIn(reason, stop.message)
 
     def test_c15_failed(self):
@@ -64,7 +64,7 @@ class Results(CheckCase):
         p.open_ok({"old": "無", "goal": {"cmd": "python3 -c 'import shop; shop.TIP'"}, "manual": "無"})
         p.edit("shop.py", "FREE_AT = 50", "FREE_AT = 50\nTIP = 1")
         stop = p.stop()
-        self.assertLetThrough(stop, "範圍未完整確認｜")
+        self.assertLetThrough(stop, "舊值沒掃｜")
         self.has_the_whole_report(stop, 1)
 
 

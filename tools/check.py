@@ -22,6 +22,7 @@ import sys
 import time
 
 import check_form
+import check_olds
 import check_stop
 from check_form import NONE, covers, form_usage, mentioned_olds, parse
 from check_run import (GREEN, NONE_FOUND, RED, UNKNOWN, Bad, Snapshot, detect, head, is_ignored, is_unittest_discover,
@@ -182,7 +183,11 @@ def open_form(store, raw_text):
         raw = json.loads(raw_text)
     except ValueError as e:
         raise Bad("填單不是合法的 JSON：{}".format(e))
-    form = parse(raw)
+    try:
+        form = parse(raw)
+    except Bad:
+        note_tried(store, raw)
+        raise
     session, broken = store.load()
     notes = [broken] if broken else []
     here, error = where(os.getcwd())
@@ -204,23 +209,49 @@ def open_form(store, raw_text):
     return summary + "".join("\n注意：" + note for note in notes)
 
 
+def note_tried(store, raw):
+    """格式不對的單也算列過舊值。"""
+    if not isinstance(raw, dict) or raw.get("old") in (None, NONE, [], [NONE]):
+        return
+    session, broken = store.load()
+    if not broken and session["case"] is not None:
+        session["case"]["old_tried"] = True
+        store.save(session)
+
+
 def quoted_list(values):
     return "、".join("「{}」".format(v) for v in values)
 
 
 def accept(case, raw, form):
-    """開工檢查：需求裡點名的值有沒有列、舊值掃不掃得到、目標是不是現在跑不過。通過就改 case。"""
+    """開工檢查：需求裡點名的值有沒有列、舊值掃不掃得到、目標是不是現在跑不過。通過就改 case。
+
+    第①格的問題一次列完再退。
+    """
     requirement = "\n".join(case["prompts"])
+    problems = []
     missing = [(v, phrase) for v, phrase in mentioned_olds(requirement) if not covers(form, v)]
     if missing:
         case["missing_old_rejected"] += 1
-        raise Bad("第①格漏了需求裡提到的值：{}。列進 old；確定不用掃的放進 skip_old 並寫理由。".format(
+        problems.append("第①格漏了需求裡提到的值：{}。列進 old；確定不用掃的放進 skip_old 並寫理由。".format(
             "、".join("「{}」（原句：{}）".format(v, phrase) for v, phrase in missing)))
+    if form["old"]:
+        case["old_tried"] = True
+    elif case["old_tried"] and not form["skipped"]:
+        problems.append("第①格寫錯：上次列過舊值，這次改填「無」要在 skip_old 寫是哪個值、為什麼不用掃。")
     root, timeout = case["repo"], form["timeout"]
+    names = check_olds.constants(root, case["base_tree"], form["old"], requirement)
+    others = [old for old in form["old"] if old not in names]
+    for name, defs in names.items():
+        if not check_olds.value_covered(defs, others) and name not in case["names_told"]:
+            case["names_told"].append(name)
+            problems.append(check_olds.told_about(name, defs))
     with Snapshot(root) as snap:
         # 單是改完才填的：掃描跟起點比，目標和測試要在起點那份檔案上試跑
         late = snap.tree != case["base_tree"] and snap.tree != case["quiet_tree"]
-        found = scan_at_start(case, snap, form["old"], requirement, late)
+        found = scan_at_start(case, snap, form["old"], requirement, late, problems)
+    if problems:
+        raise Bad("\n".join(problems))
     with materialized(root, case["base_tree"]) if late else contextlib.nullcontext(root) as trial:
         try:
             goal_line, notes = try_run(case, form, trial, timeout)
@@ -257,23 +288,39 @@ def as_it_stands(run):
     return (run["tail"].strip().splitlines() or ["跑不起來"])[-1].strip()
 
 
-def scan_at_start(case, snap, olds, requirement, late):
-    """舊值寫錯（整個專案掃到 0 筆）要在開工時就退掉。"""
+def scan_at_start(case, snap, olds, requirement, late, problems):
+    """舊值寫錯（整個專案掃到 0 筆）要在開工時就退掉；問題記進 problems。"""
     if not olds:
         return []
-    base = case["base_tree"] if late else probe_tree(case["repo"], snap)
+    root = case["repo"]
+    base = case["base_tree"] if late else probe_tree(root, snap)
     found = []
+
+    def defined(name):
+        return bool(check_olds.definitions(root, case["base_tree"], name))
+
+    def lines_of(value):
+        try:
+            likely, same, _ = scan(root, snap.index, [value], requirement, base)
+        except Bad:
+            return 0  # 一個候選掃不了就略過，不能讓填單整個失敗
+        return len(likely) + len(same)
+
     for old in olds:
         try:
-            likely, same, touched = scan(case["repo"], snap.index, [old], requirement, base)
+            likely, same, touched = scan(root, snap.index, [old], requirement, base)
         except Bad as e:
             if str(e).startswith("看不懂") or "regex" in str(e) or "正規式" in str(e):
-                raise Bad("第①格寫錯：{}".format(e))
-            found.append("{}（現在掃不了：{}）".format(old, e))
+                problems.append("第①格寫錯：{}".format(e))
+            else:
+                found.append("{}（現在掃不了：{}）".format(old, e))
             continue
         if not likely and not same and not (late and touched):
-            raise Bad("第①格寫錯：「{}」整個專案掃到 0 筆。只寫值或名稱本身（不要整行程式），照程式裡實際的寫法；"
-                      "只出現在文件、測試或設定裡的，放進 skip_old 並寫理由。".format(old))
+            offer = [] if check_form.is_regex(old) else check_olds.suggest(old, requirement, defined, lines_of)
+            listed = "、".join("「{}」（{} 行）".format(v, n) for v, n in offer)
+            problems.append("第①格寫錯：「{}」整個專案掃到 0 筆。{}只寫值本身（不要整行程式），照程式裡實際的寫法；"
+                            "只出現在文件、測試或設定裡的，放進 skip_old 並寫理由。".format(
+                                old, "\n可以改填：{}\n".format(listed) if listed else ""))
         found.append("{}（{} 行）".format(old, len(likely) + len(same)))
     return found
 
@@ -409,7 +456,7 @@ def give_up(store):
             changed = tree_of(case["repo"]) != case["base_tree"]
         except Bad:
             changed = False
-        if case["bounced"]:
+        if case["check_bounced"]:
             case["fixed_after_bounce"] = False
         store.write_record(store.record(case, "使用者放棄", changed))
     store.clear_edited()
@@ -430,19 +477,27 @@ def summary():
     def has(r, status):
         return any(h.get("status") == status for h in r.get("hits", []))
 
+    def repaired(r):
+        """退回後真的修了：只標無關、改單過關的不算（舊紀錄的欄位是 True 也一樣）。"""
+        return bool(r.get("check_bounced") and r.get("fixed_after_bounce") is True
+                    and (has(r, "fixed") or r.get("bounced_on_run")))
+
+    passed = ("通過", "通過，有同值行", "舊值沒掃", "範圍未完整確認")
     results = "、".join("{} {}".format(name, count(lambda r: r.get("result") == name))
-                       for name in ("通過", "未通過", "無法確認", "範圍未完整確認", "使用者放棄", "退回"))
+                       for name in passed + ("未通過", "無法確認", "使用者放棄", "退回"))
     bounced = count(lambda r: r.get("check_bounced"))
-    fixed = count(lambda r: r.get("check_bounced") and r.get("fixed_after_bounce") is True)
+    fixed = count(repaired)
+    unfixed = count(lambda r: r.get("check_bounced") and r.get("result") in passed and not repaired(r))
     stuck = count(lambda r: r.get("check_bounced") and r.get("result") == "未通過")
-    caught = count(lambda r: has(r, "fixed") or (r.get("bounced_on_run") and r.get("fixed_after_bounce") is True))
+    # 漏改的那行真的補了就算抓到，就算之後測試還是沒過
+    caught = count(lambda r: has(r, "fixed") or repaired(r))
     false_alarm = count(lambda r: has(r, "irrelevant"))
     return "\n".join((
         "共 {} 件事，其中有改程式 {} 件（去留門檻看 40 件左右）。".format(
             len(all_records), count(lambda r: r.get("changed_code"))),
         "結果：" + results,
-        "有填單 {} 件；核對沒過退回 {} 件（退回後修好 {}、還是沒過 {}）；第①格寫漏被退 {} 次。".format(
-            count(lambda r: r.get("had_form")), bounced, fixed, stuck,
+        "有填單 {} 件；核對沒過退回 {} 件（退回後修好 {}、沒修就過 {}、還是沒過 {}）；第①格寫漏被退 {} 次。".format(
+            count(lambda r: r.get("had_form")), bounced, fixed, unfixed, stuck,
             sum(r.get("missing_old_rejected", 0) for r in all_records)),
         "掃描列出的漏改：改掉 {} 行、標成無關 {} 行、還沒處理 {} 行。".format(
             lines("fixed"), lines("irrelevant"), lines("open")),
