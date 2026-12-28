@@ -263,7 +263,8 @@ class SpecClearTest(unittest.TestCase):
                 self.assertEqual(self.run_hook(payload=payload), "")
 
     def test_bad_state_file_is_rebuilt_silently(self):
-        for content in ("", "{", "[]", "null", '{"final": "a"}', '{"final": [1]}', "{}"):
+        for content in ("", "{", "[]", "null", '{"final": "a"}', '{"final": [1]}', "{}",
+                        '{"rule": 2, "final": "a"}', '{"rule": 2, "final": [1]}', '{"rule": 2}'):
             with self.subTest(content=content):
                 self.brief("定案", "a.md")
                 self.state.write_text(content, encoding="utf-8")
@@ -304,6 +305,191 @@ class SpecClearTest(unittest.TestCase):
         self.assertIsNone(self.reminded())
         path.chmod(0o600)
         self.assertIsNone(self.reminded())
+
+    # --- Spec 標題 ---
+
+    def check_content(self, expected, content):
+        """寫一份新檔看會不會提醒，看完刪掉並更新狀態。"""
+        path = self.briefs / "case.md"
+        path.write_bytes(content.encode("utf-8"))
+        self.assertEqual(self.reminded() is not None, expected)
+        path.unlink()
+        self.assertIsNone(self.reminded())
+
+    def test_spec_title_counts_as_final(self):
+        self.baseline()
+        for content in ("# Spec：加功能\n\n內容\n",
+                        "# Spec 定案後自動清空\n",
+                        "# Spec定案就清空\n",
+                        "# spec: lower case\n",
+                        "# SPEC\n",
+                        "\n  \n# Spec：第一行前有空行\n",
+                        "\ufeff# Spec：BOM 與 CRLF\r\n\r\n內容\r\n",
+                        "# Spec：x\n狀態：2026-12-27 定案，交給 worker\n",
+                        "# Spec：x\n狀態：**定案**\n",
+                        "# Spec：x\n狀態：2026-12-27 定案\n狀態：草稿\n",
+                        "# Brief\n狀態：定案\n"):
+            with self.subTest(content=content):
+                self.check_content(True, content)
+
+    def test_spec_title_with_open_status_is_not_final(self):
+        self.baseline()
+        for status in ("草稿", "尚未定案", "**尚未定案**", "待定案", "還沒定案",
+                       "已列出，等使用者同意", "尚未定案（等使用者回「定案」）"):
+            for content in ("# Spec：x\n狀態：{}\n".format(status),
+                            "\ufeff# Spec：x\r\n狀態：{}\r\n".format(status)):
+                with self.subTest(content=content):
+                    self.check_content(False, content)
+
+    def test_other_titles_are_not_final(self):
+        self.baseline()
+        for content in ("# Specification\n", "# Spec2\n", "# Spec_old\n", "## Spec：兩個井號\n",
+                        "# 成績\n", "# Brief\n", "> 已過時\n# Spec：x\n",
+                        "說明\n# Spec：不在第一行\n", "# 舊 Spec\n", "", "\n\n",
+                        "# 成績\n狀態：2026-12-27 定案\n"):
+            with self.subTest(content=content):
+                self.check_content(False, content)
+
+    # --- 規則版本 ---
+
+    def test_old_state_is_upgraded_silently(self):
+        (self.briefs / "old.md").write_text("# Spec：舊的\n狀態：2026-12-27 定案\n",
+                                            encoding="utf-8")
+        self.state.write_text('{"final": []}', encoding="utf-8")
+        self.assertIsNone(self.reminded())
+        self.assertEqual(json.loads(self.state.read_text(encoding="utf-8")),
+                         {"rule": 2, "final": ["old.md"]})
+        (self.briefs / "new.md").write_text("# Spec：新的\n", encoding="utf-8")
+        text = self.reminded()
+        self.assertIn("new.md", text)
+        self.assertNotIn("old.md", text)
+
+    def test_other_rule_version_only_records(self):
+        self.brief("定案")
+        for content in ('{"rule": 1, "final": []}', '{"rule": "2", "final": []}',
+                        '{"rule": 3, "final": []}'):
+            with self.subTest(content=content):
+                self.state.write_text(content, encoding="utf-8")
+                self.assertIsNone(self.reminded())
+                self.assertEqual(self.known(), ["spec.md"])
+
+    # --- PR 合併 ---
+
+    def merged(self, command="gh pr merge 5 --merge && gh pr view 5 --json state",
+               stdout='{"state":"MERGED"}\n', **fields):
+        fields.setdefault("tool_name", "Bash")
+        fields.setdefault("tool_input", {"command": command})
+        fields.setdefault("tool_response", {"stdout": stdout, "stderr": "", "interrupted": False})
+        return self.reminded(**fields)
+
+    def test_merge_in_command_position_reminds(self):
+        view = "gh pr view 5 --json state"
+        for command in ("gh pr merge 5",
+                        "  gh pr merge 5",
+                        "git push; gh pr merge 5",
+                        "git push && gh pr merge 5",
+                        "false || gh pr merge 5",
+                        "(gh pr merge 5)",
+                        "{ gh pr merge 5; }",
+                        "if true; then gh pr merge 5; fi",
+                        "for n in 5; do gh pr merge $n; done",
+                        "if false; then :; else gh pr merge 5; fi",
+                        "git status\ngh pr merge 5 --merge\n" + view,
+                        "git push && \\\n  gh pr merge 5",
+                        "# it's ready\ngh pr merge 5\necho 'ok'",
+                        'gh pr merge 5 --body "修好了" && ' + view):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.merged(command))
+
+    def test_merge_text_elsewhere_is_silent(self):
+        for command in ('echo "gh pr merge 5"',
+                        "echo gh pr merge 5",
+                        "grep 'gh pr merge' notes.md",
+                        'echo "先 push; gh pr merge 5"',
+                        "grep -E 'a|gh pr merge' notes.md",
+                        'echo "第一行\ngh pr merge 5"',
+                        "echo 'say \"hi\"; gh pr merge 5'",
+                        "ls # 之後; gh pr merge 5",
+                        "echo \\; gh pr merge 5",
+                        "echo then-gh pr merge 5",
+                        "gh pr view 5 --json state",
+                        "gh pr merged"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.merged(command))
+
+    def test_merge_needs_merged_in_stdout(self):
+        for stdout in ("", '{"state":"OPEN"}', "merged", "Merged", "UNMERGED", "MERGEDAT"):
+            with self.subTest(stdout=stdout):
+                self.assertIsNone(self.merged(stdout=stdout))
+        self.assertIsNone(self.merged(tool_response={"stdout": "", "stderr": "MERGED"}))
+
+    def test_merge_only_from_bash(self):
+        for tool in ("Write", "Read", None):
+            with self.subTest(tool=tool):
+                self.assertIsNone(self.merged(tool_name=tool))
+
+    def test_merge_shares_main_conversation_limits(self):
+        self.assertIsNone(self.merged(model=SONNET))
+        self.assertIsNone(self.merged(agent_id="a1"))
+        short = self.transcript(assistant(used=usage(0, 129999, 0)))
+        self.assertIsNone(self.merged(transcript_path=short))
+        self.assertIsNotNone(self.merged(transcript_path=self.transcript(
+            assistant(used=usage(0, 130000, 0)))))
+
+    def test_merge_bad_fields_are_silent(self):
+        for name in ("tool_input", "tool_response"):
+            for value in ("gh pr merge 5 MERGED", ["gh pr merge"], 5, {}):
+                with self.subTest(name=name, value=value):
+                    self.assertIsNone(self.merged(**{name: value}))
+        for value in (None, 5, ["gh pr merge 5"], {"a": 1}):
+            with self.subTest(value=value):
+                self.assertIsNone(self.merged(tool_input={"command": value}))
+                self.assertIsNone(self.merged(tool_response={"stdout": value}))
+
+    def test_merge_reminds_without_briefs_folder(self):
+        self.briefs.rmdir()
+        self.assertIsNotNone(self.merged())
+        self.assertFalse(self.state.exists())
+
+    @unittest.skipIf(NO_CHMOD, "需要非 root 的 POSIX 權限")
+    def test_merge_reminds_with_unwritable_state(self):
+        self.baseline()
+        self.brief("定案")
+        self.memory.chmod(0o500)
+        self.addCleanup(self.memory.chmod, 0o700)
+        text = self.merged()
+        self.assertIn("PR 剛合併", text)
+        self.assertNotIn("Spec 剛定案", text)
+
+    # --- 提醒文字 ---
+
+    def check_text(self, text, spec, merge):
+        self.assertTrue(text.startswith("spec_clear 清空提醒："), text)
+        first = text.splitlines()[0]
+        path = str(self.briefs / "spec.md")
+        self.assertEqual("Spec 剛定案：" + path in first, spec)
+        self.assertEqual("PR 剛合併" in first, merge)
+        self.assertEqual("寫上這份 Spec 的路徑" in text, spec)
+        self.assertEqual(path in text, spec)
+        self.assertEqual("沒有真的合併，就忽略這則提醒" in text, merge)
+        for part in ("\n1. ", "handoff.md", "\n2. 把這一輪的結論講完。", "\n3. ",
+                     "mcp__ccd_session_mgmt__clear_session", "還有背景指令"):
+            self.assertIn(part, text)
+
+    def test_text_for_merge_only(self):
+        self.brief("定案")
+        self.baseline()
+        self.check_text(self.merged(), spec=False, merge=True)
+
+    def test_text_for_spec_only(self):
+        self.baseline()
+        self.brief("定案")
+        self.check_text(self.reminded(), spec=True, merge=False)
+
+    def test_text_for_both(self):
+        self.baseline()
+        self.brief("定案")
+        self.check_text(self.merged(), spec=True, merge=True)
 
 
 if __name__ == "__main__":
