@@ -13,9 +13,12 @@ import {
   summarizeUsage,
   collapsedLabel,
 } from './board-logic.js'
-import { newDeck, callStart, callEnd, addUsage, runningCount, family, applyMeasure, recordTurn, mergeUsageFile } from './deck-logic.js'
+import {
+  newDeck, callStart, callEnd, addUsage, runningCount, family, applyMeasure, mergeUsageFile,
+  turnStart, turnEnd, addPrompt, linkAgent, permissionAsked, permissionSettled,
+} from './deck-logic.js'
 import { renderDeck, DECK_LABELS } from './deck-view.js'
-import { buildStatus, isCowork, statusText, TOGGLE_DEFS } from './chutora-status.js'
+import { buildStatus, TOGGLE_DEFS } from './chutora-status.js'
 
 const PANE = 'agent-board'
 const paneTitle = () => (lang === 'en' ? 'Flight Deck' : '駕駛艙')
@@ -42,15 +45,15 @@ let deck = newDeck()
 // agentId → { type, model }：時間線用來標子 agent
 const agentInfo = new Map()
 let lang = 'zh'
-let rawMode = false
+// 點開的行（提問段、時間線項目、「還有 N 件」）
+const opened = new Set()
 let showRead = false
 let mainModel = ''
 let savedTokens = 0
 let savedReadAt = 0
 let redrawPending = false
-// Chutora 狀態區：null＝沒裝 chutora（不顯示）
+// chutora 開關狀態：null＝沒裝 chutora
 let chutoraStatus = null
-let chutoraCowork = false
 let chutoraReadAt = -Infinity
 
 // 重繪節流：連續的工具呼叫最多每 250ms 重畫一次
@@ -142,7 +145,6 @@ async function readChutora($) {
     const files = {}
     if (installed) for (const d of TOGGLE_DEFS) files[d[0]] = await readConf(d[1])
     const modeText = installed ? await readConf('mode') : ''
-    chutoraCowork = isCowork(await $.env.get('CLAUDE_CODE_ENTRYPOINT'))
     chutoraStatus = buildStatus({ installed, modeText, env: envs, files, lang })
   } catch (err) {
     // 讀不到就維持上一次的狀態
@@ -222,7 +224,7 @@ async function refresh($) {
   const line = summarizeUsage(agents, usageByAgent)
   $.ui.status(line && line + '・/agent-board 開關')
   $.ui.invalidate('ui.render')
-  if (countActive(agents) > 0 || runningCount(deck) > 0) {
+  if (countActive(agents) > 0 || runningCount(deck) > 0 || deck.turn.active) {
     if (timer === null) {
       timer = $.clock.every(1000, () => refresh($))
     }
@@ -241,6 +243,7 @@ export function register(on, options) {
       immediate: true,
     })
     lang = await detectLang($)
+    if (typeof e.cwd === 'string') deck.cwd = e.cwd
     // 啟動時讀一次額度（沒有讀數就維持「沒有額度讀數」）
     try {
       const u = await $.session.usage()
@@ -289,6 +292,7 @@ export function register(on, options) {
       if (result && result.agentId) {
         metaByAgent.set(result.agentId, { start: startMs, end: undefined, model: result.model })
         agentInfo.set(result.agentId, { type: String(e.subagentType || 'agent').split(':').pop(), model: family(result.model) })
+        linkAgent(deck, e.tool_use_id, result.agentId)
       }
       await refresh($)
       // agent 可能還沒出現在清單上，稍後補一次，避免計時器因「沒有進行中」而停掉
@@ -317,6 +321,16 @@ export function register(on, options) {
 
   // 使用者送出下一則訊息時，若沒有進行中的 agent 就收起面板（常駐模式不收）
   on('turn.start', async ($, e, next) => {
+    try {
+      if (e.agentId === undefined) {
+        turnStart(deck, await $.clock.now())
+        // 回合進行中每秒計時器要跑；不等它，模型請求不用被面板拖住
+        refresh($).catch(() => {})
+        redraw($)
+      }
+    } catch (err) {
+      // 看板的錯誤不能影響回合
+    }
     if (shouldStayOpen(options)) {
       await ensureOpen($, options)
       return next(e)
@@ -328,13 +342,16 @@ export function register(on, options) {
     return next(e)
   })
 
-  // 回合結束時再檢查一次（例如回合中途畫面重連過）
+  // 回合結束（回答、中斷、拒答、錯誤）回到閒置；再檢查一次面板（例如回合中途畫面重連過）
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     try {
-      if (!e.agentId && recordTurn(deck, e.usage)) redraw($)
+      if (e.agentId === undefined) {
+        turnEnd(deck, await $.clock.now())
+        await refresh($)
+      }
     } catch (err) {
-      // 額度區的錯誤不能影響回合
+      // 看板的錯誤不能影響回合
     }
     await ensureOpen($, options)
     return result
@@ -364,8 +381,36 @@ export function register(on, options) {
     return ran
   }).catch(($, e, next) => next(e))
 
-  // 回覆模式為詳細時，在使用者送出的訊息附上詳細版要求；系統產生的訊息（isMeta）不動
+  // 「等你」：權限詢問開始，到同名工具開始執行（或該工具、回合結束）為止。兩個 hook 只觀察
+  on('classic.PermissionRequest', async ($, e, next) => {
+    try {
+      permissionAsked(deck, e.tool_name)
+      redraw($)
+    } catch (err) {
+      // 看板的錯誤不能影響權限決定
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('tool.run', async ($, e, next) => {
+    try {
+      if (permissionSettled(deck, e.tool)) redraw($)
+    } catch (err) {
+      // 看板的錯誤不能影響工具執行
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // 使用者的每次提問開一段時間線。回覆模式為詳細時附上詳細版要求；系統產生的訊息（isMeta）不動
   on('prompt.submit', async ($, e, next) => {
+    try {
+      if (!e.isMeta) {
+        addPrompt(deck, e.text, await $.clock.now())
+        redraw($)
+      }
+    } catch (err) {
+      // 看板的錯誤不能影響送出
+    }
     if (replyMode !== 'detail' || e.isMeta) return next(e)
     return next({ ...e, context: [...(e.context || []), DETAIL_MODE_CONTEXT] })
   }).catch(($, e, next) => next(e))
@@ -390,12 +435,11 @@ export function register(on, options) {
     const { Box, Text, Button } = el
     const t = DECK_LABELS[lang] || DECK_LABELS.zh
 
-    const summary = summarizeUsage(agents, usageByAgent) || (lang === 'en' ? 'No subagents' : '目前沒有子 agent')
     const toggle = () => {
       collapsed = !collapsed
       $.ui.invalidate('ui.render')
     }
-    // 底部按鈕列：白話／原始指令、可關掉的回覆模式切換鍵、縮小／展開
+    // 底部按鈕列：可關掉的回覆模式切換鍵、縮小／展開
     const switchMode = () => {
       replyMode = replyMode === 'detail' ? 'concise' : 'detail'
       $.ui.invalidate('ui.render')
@@ -426,25 +470,25 @@ export function register(on, options) {
           : Text({ key: 'row-' + a.id + '-' + i, dimColor: i > 0, children: [line] })
       )
     )
-    const subagentSection = [
+    const subagentSection = agents.length === 0 ? undefined : [
       Text({ size: 'caption', dimColor: true, children: [lang === 'en' ? 'Subagents' : '子 agent'] }),
-      Text({ bold: true, children: [summary] }),
+      Text({ bold: true, children: [summarizeUsage(agents, usageByAgent) || ''] }),
       ...rows,
       Text({ dimColor: true, size: 'caption', children: ['金額為估計（API 牌價）'] }),
     ]
     const footer = Box({
       key: 'ft', flexDirection: 'row', flexWrap: 'wrap', gap: 1, children: [
-        Button({ key: 'plain', label: (rawMode ? '' : '● ') + t.plain, onPress: () => { rawMode = false; $.ui.invalidate('ui.render') } }),
-        Button({ key: 'raw', label: (rawMode ? '● ' : '') + t.raw, onPress: () => { rawMode = true; $.ui.invalidate('ui.render') } }),
         ...detail,
         Box({ flexGrow: 1, children: [] }),
         Button({ key: 'collapse', label: t.collapse, onPress: toggle }),
       ],
     })
     return renderDeck(el, {
-      deck, now: nowMs || (await $.clock.now()), lang, surface: e.surface, columns, rawMode, showRead, mainModel,
-      savedTokens, subagentSection, footer,
-      chutora: statusText(chutoraStatus, chutoraCowork, lang),
+      // 每秒計時器沒在跑時 nowMs 會是舊的，畫面一律用現在時間
+      deck, now: await $.clock.now(), lang, surface: e.surface, columns, showRead, mainModel,
+      savedTokens, subagentSection, footer, opened,
+      guardOff: !!chutoraStatus && !chutoraStatus.toggles.guard,
+      toggle: (key) => { if (!opened.delete(key)) opened.add(key); $.ui.invalidate('ui.render') },
       toggleRead: () => { showRead = !showRead; $.ui.invalidate('ui.render') },
     })
   })

@@ -103,6 +103,136 @@ BASH_RULES = [
 ]
 _BASH_RULES = [(re.compile(p), zh, en) for p, zh, en in BASH_RULES]
 
+# ---------------------------------------------------------------- 寫檔判斷（與 deck-logic.js 的同名函式同步）
+def _strip_heredocs(cmd):
+    """heredoc 的內文不是指令，先整段拿掉。"""
+    out, wait = [], []
+    for line in str(cmd or "").split("\n"):
+        if wait:
+            if line.lstrip("\t").rstrip("\r") == wait[0]:
+                wait.pop(0)
+            continue
+        out.append(line)
+        wait += [m.group(1) for m in _HEREDOC.finditer(line)]
+    return "\n".join(out)
+
+
+_HEREDOC = re.compile(r"""(?<!<)<<(?!<)-?[ \t]*["'\\]?([A-Za-z_][A-Za-z0-9_.-]*)""")
+_REDIR = re.compile(r"&>>|&>|>>|>\||>&|>|<<<|<<-|<<|<&|<>|<")
+
+
+def _parse_shell(cmd):
+    """切成簡單指令：[(args, outs)]；outs 是 [(目標字串, fd)]。"""
+    s = _strip_heredocs(cmd)
+    cmds, args, outs = [], [], []
+    st = {"word": None, "redir": None}   # redir：(是否輸出, 是否 >&, fd)
+
+    def add(text):
+        st["word"] = (st["word"] or "") + text
+
+    def end_word():
+        word, redir = st["word"], st["redir"]
+        if word is None:
+            return
+        if redir is None:
+            args.append(word)
+        elif redir[0] and not (redir[1] and re.match(r"^([0-9]+|-)$", word)):
+            outs.append((word, redir[2]))
+        st["word"] = st["redir"] = None
+
+    def end_cmd():
+        end_word()
+        st["redir"] = None
+        if args or outs:
+            cmds.append((list(args), list(outs)))
+        del args[:]
+        del outs[:]
+
+    i, n = 0, len(s)
+    while i < n:
+        c = s[i]
+        nxt = s[i + 1] if i + 1 < n else ""
+        if c in " \t\r":
+            end_word(); i += 1
+        elif c == "\\":
+            if nxt and nxt != "\n":
+                add(nxt)
+            i += 2
+        elif c in "'`":
+            j = s.find(c, i + 1)
+            j = n if j < 0 else j
+            add(s[i + 1:j] if c == "'" else s[i:j + 1])
+            i = j + 1
+        elif c == '"':
+            add("")
+            i += 1
+            while i < n and s[i] != '"':
+                if s[i] == "\\" and i + 1 < n:
+                    i += 1
+                add(s[i])
+                i += 1
+            i += 1
+        elif c == "$" and nxt == "(":
+            depth, j = 0, i + 1
+            while j < n:
+                if s[j] == "(":
+                    depth += 1
+                elif s[j] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            add(s[i:j + 1])
+            i = j + 1
+        elif c == "#" and st["word"] is None:
+            while i < n and s[i] != "\n":
+                i += 1
+        elif c in "<>" or (c == "&" and nxt == ">"):
+            fd = ""
+            if st["word"] is not None and re.match(r"^[0-9]+$", st["word"]):
+                fd, st["word"] = st["word"], None
+            else:
+                end_word()
+            op = _REDIR.match(s, i).group(0)
+            st["redir"] = (">" in op and op != "<>", op == ">&", fd)
+            i += len(op)
+        elif c in ";|&\n()":
+            end_cmd(); i += 1
+        else:
+            add(c); i += 1
+    end_cmd()
+    return cmds
+
+
+_SKIP_WORDS = ("sudo", "time", "exec", "command", "nohup", "builtin", "env", "do", "then",
+               "else", "elif", "if", "while", "until", "{", "!")
+
+
+def write_target(cmd):
+    """cat／echo／printf 導向檔案，或 tee 檔案 → 回傳檔名；否則空字串。"""
+    for args, outs in _parse_shell(cmd):
+        k = 0
+        while k < len(args) and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", args[k]) or args[k] in _SKIP_WORDS):
+            k += 1
+        name = _base(args[k]) if k < len(args) else ""
+        found = None
+        if name in ("cat", "echo", "printf"):
+            found = next((w for w, fd in outs if fd != "2" and not w.startswith("/dev/")), None)
+        elif name == "tee":
+            found = next((w for w in args[k + 1:] if not w.startswith("-") and not w.startswith("/dev/")), None)
+        if found:
+            return _short(_base(found), 30)
+    return ""
+
+
+def _usable_description(desc, zh):
+    """Claude 附的 description：中文介面要含中文字、英文介面要不含。"""
+    if not isinstance(desc, str) or not desc.strip():
+        return ""
+    has_cjk = re.search("[\u3400-\u9fff\uf900-\ufaff]", desc) is not None
+    return _short(desc, 40) if has_cjk == zh else ""
+
+
 TOOL_PLAIN = {  # tool: (中文, 英文)，{x} 會換成對象
     "Read": ("讀 {x}", "Read {x}"),
     "Edit": ("修改 {x}", "Edit {x}"),
@@ -134,12 +264,15 @@ def plain(tool, inp, lng="zh"):
         if tool == "Bash":
             cmd = _strip_prefix(inp.get("command"))
             raw = _short(cmd, 60)
+            desc = _usable_description(inp.get("description"), zh)
+            if desc:
+                return desc, raw
+            target = write_target(inp.get("command"))
+            if target:
+                return (f"寫入 {target}" if zh else f"Write {target}"), raw
             for rx, z, e in _BASH_RULES:
                 if rx.search(cmd):
                     return (z if zh else e), raw
-            desc = inp.get("description")
-            if isinstance(desc, str) and desc.strip() and not zh:
-                return _short(desc, 40), raw
             return ("執行指令" if zh else "Run a command"), raw
         if tool == "Grep":
             pat, where = _short(inp.get("pattern"), 30), inp.get("path") or inp.get("glob")

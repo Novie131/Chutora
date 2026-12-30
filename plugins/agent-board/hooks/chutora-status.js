@@ -1,4 +1,4 @@
-// 駕駛艙「Chutora 狀態」區的純函式：不碰 $，方便單獨測試。
+// 駕駛艙讀 chutora 開關狀態（面板只在守門關閉時提示）的純函式：不碰 $，方便單獨測試。
 // 讀值規則與 plugins/chutora/skills/chutora/chutora.py 的 get_mode／TOGGLES／toggle_state 完全一致。
 
 export const MODES = ['economy', 'balanced', 'quality']
@@ -11,8 +11,6 @@ export const TOGGLE_DEFS = [
   ['guard', 'guard', 'CHUTORA_GUARD', '守門', 'guard'],
   ['observe', 'observe', 'CHUTORA_OBSERVE', '觀察紀錄', 'observe'],
 ]
-
-const MODE_NAMES = { economy: ['省錢', 'economy'], balanced: ['平衡', 'balanced'], quality: ['品質', 'quality'] }
 
 // 模式檔內容去掉非 a-z 字元後是三種之一，否則 balanced
 export function parseMode(text) {
@@ -35,26 +33,4 @@ export function buildStatus(input) {
   const toggles = {}
   for (const [name] of TOGGLE_DEFS) toggles[name] = toggleOn(env[name], files[name])
   return { mode: parseMode(input.modeText), lang: input.lang === 'en' ? 'en' : 'zh', toggles }
-}
-
-export function isCowork(entrypoint) {
-  return String(entrypoint || '').startsWith('remote_cowork')
-}
-
-// 狀態物件 → 顯示文字：title、兩行 lines、Cowork 才有的 note
-export function statusText(status, cowork, lang) {
-  if (!status) return null
-  const en = lang === 'en'
-  const on = en ? 'on' : '開'
-  const off = en ? 'off' : '關'
-  const sep = en ? ' · ' : '・'
-  const modeName = MODE_NAMES[status.mode][en ? 1 : 0]
-  const langName = status.lang === 'en' ? 'English' : '中文'
-  const line1 = en ? `Mode ${modeName}${sep}Language ${langName}` : `模式 ${modeName}${sep}語言 ${langName}`
-  const line2 = TOGGLE_DEFS.map((d) => `${d[en ? 4 : 3]} ${status.toggles[d[0]] ? on : off}`).join(sep)
-  return {
-    title: en ? 'Chutora status' : 'Chutora 狀態',
-    lines: [line1, line2],
-    note: cowork ? (en ? 'Cowork: these settings last until this task ends' : 'Cowork：這些設定只到這個 task 結束') : null,
-  }
 }

@@ -76,4 +76,4 @@ When the line appears at the end of a reply, answer `/chutora ok <id> auto` (may
 Not published yet. `bench/run.py` works, but no numbers go up until a real run has been done and checked; see [Benchmark](../README.en.md#benchmark) in the README.
 
 **Does the Flight Deck slow Claude down?**
-The status-line path writes one small JSON file per tool call and reads the transcript incrementally; the panel only observes tool calls without changing results, redraws at most every 250 ms and keeps at most 40 timeline entries. Either side fails quietly and never blocks a tool.
+The status-line path writes one small JSON file per tool call and reads the transcript incrementally; the panel only observes tool calls without changing results, redraws at most every 250 ms and keeps at most 10 timeline groups of 60 lines each. Either side fails quietly and never blocks a tool.

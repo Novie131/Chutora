@@ -17,8 +17,10 @@ from collections import Counter, defaultdict
 # 價格表：每百萬 token 美元，2026-10-18 依 Anthropic API 牌價。
 # 欄位順序：(input, output, cache read, 5 分鐘寫入, 1 小時寫入)；模型名用前綴比對
 PRICES = {
+    "claude-opus-5-6": (4, 20, 0.20, 5, 8),
     "claude-opus-5-5": (4, 20, 0.20, 5, 8),
-    "claude-sonnet-5-5": (2, 10, 0.20, 2.50, 4),
+    "claude-sonnet-5-6": (2, 10, 0.10, 2.50, 4),
+    "claude-sonnet-5-5": (2, 10, 0.10, 2.50, 4),
 }
 # Haiku 依該次呼叫的 prompt（input+cache_read+cache_write）分兩段價
 HAIKU_PREFIX = "claude-haiku-5-5"

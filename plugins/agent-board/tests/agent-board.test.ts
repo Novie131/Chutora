@@ -96,8 +96,10 @@ const close = (a: number | null, b: number) => expect(Math.abs((a as number) - b
 test('estimateCost：Opus 與 Sonnet 價格（與 usage_stats.py 同值）', async () => {
   // opus: 4/20/0.20/5
   close(estimateCost(U(1_000_000, 1_000_000, 1_000_000, 1_000_000), 'claude-opus-5-5'), 4 + 20 + 0.2 + 5)
-  // sonnet: 2/10/0.20/2.50，模型名用前綴比對
-  close(estimateCost(U(1_000_000, 1_000_000, 1_000_000, 1_000_000), 'claude-sonnet-5-5-20261001'), 2 + 10 + 0.2 + 2.5)
+  // sonnet: 2/10/0.10/2.50，模型名用前綴比對
+  close(estimateCost(U(1_000_000, 1_000_000, 1_000_000, 1_000_000), 'claude-sonnet-5-5-20261001'), 2 + 10 + 0.1 + 2.5)
+  close(estimateCost(U(1_000_000, 1_000_000, 1_000_000, 1_000_000), 'claude-opus-5-6'), 4 + 20 + 0.2 + 5)
+  close(estimateCost(U(1_000_000, 1_000_000, 1_000_000, 1_000_000), 'claude-sonnet-5-6'), 2 + 10 + 0.1 + 2.5)
 })
 
 test('estimateCost：Haiku 依 prompt 是否超過 100000 分兩段價', async () => {
@@ -147,7 +149,7 @@ test('recordUsage：沒有 agentId 或 usage 為 null 不累加；有則逐次�
   recordUsage(m, 'a1', U(200, 20, 0, 0), 'claude-sonnet-5-5')
   const u = m.get('a1')
   expect([u.input, u.output, u.cacheRead, u.cacheWrite, u.steps, u.model]).toEqual([300, 30, 1000, 50, 2, 'claude-sonnet-5-5'])
-  close(u.cost, (300 * 2 + 30 * 10 + 1000 * 0.2 + 50 * 2.5) / 1e6)
+  close(u.cost, (300 * 2 + 30 * 10 + 1000 * 0.1 + 50 * 2.5) / 1e6)
   recordUsage(m, 'a2', U(5, 5), 'claude-mystery')
   expect(m.get('a2').unpriced).toBe(1)
 })
