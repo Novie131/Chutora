@@ -63,6 +63,13 @@ class PlainTest(unittest.TestCase):
         self.assertEqual(deck.plain("Bash", {"command": "npm test"}, "en")[0], "Run tests")
         self.assertEqual(deck.plain("Bash", {"command": "frob", "description": "Frob the widgets"}, "en")[0], "Frob the widgets")
 
+    def test_shared_cases_with_agent_board(self):
+        """驗收 9：deck.py 與面板的 deck-logic.js 對同一組指令說明文字相同（共用 plain-cases.js）。"""
+        text = (ROOT / "plugins" / "agent-board" / "tests" / "plain-cases.js").read_text(encoding="utf-8")
+        for tool, inp, lng, want in json.loads(text.split("\nexport default\n", 1)[1]):
+            with self.subTest(inp=inp, lng=lng):
+                self.assertEqual(deck.plain(tool, inp, lng)[0], want)
+
     def test_tools(self):
         self.assertEqual(deck.plain("Read", {"file_path": "/a/src/checkout.ts"}, "zh"), ("讀 checkout.ts", "Read /a/src/checkout.ts"))
         self.assertEqual(deck.plain("Grep", {"pattern": "TypeError", "path": "/a/src"}, "zh")[0], "在 src 裡找「TypeError」")

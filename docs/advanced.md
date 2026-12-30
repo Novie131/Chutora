@@ -254,7 +254,7 @@ Cowork 的 `device_bash`（使用者電腦上的 shell）也會去重：指令�
 ### Mac 選單列與駕駛艙額度區（選用）
 
 - **Mac 選單列**：`menubar/chutora-usage.1m.py` 是 SwiftBar／xbar 外掛，在選單列顯示 Claude 與 Codex 的 5 小時、每週額度（如 `C 5h42% 週18% · X 5h10% 週3%`），點開看重置時間與上一輪 token。Claude 的資料讀自 `usage.json`，Codex 的讀自 `~/.codex/sessions/` 最新 rollout 檔的 `token_count` 事件。用 `bash install.sh --with-menubar` 安裝，詳見 [menubar/README.md](../menubar/README.md)。
-- **駕駛艙「額度」區**：`agent-board` 面板多一區，顯示 5 小時／每週用量、重置時間與上一輪 token；本機執行時也會寫 `usage.json`。Cowork 在雲端，狀態列與選單列拿不到，只能看面板。
+- **駕駛艙「額度」**：`agent-board` 面板多一行，顯示 5 小時／每週用量與重置時間；本機執行時也會寫 `usage.json`。Cowork 在雲端，狀態列與選單列拿不到，只能看面板。
 - **限制**：Opus／Sonnet 週分項額度外掛與狀態列拿不到，所以不顯示；實測狀態見 [spec.md](spec.md#支援平台目標四個平台都有效)。
 
 ### 子 agent 看板與回覆模式切換鍵（選用）
@@ -263,7 +263,7 @@ Cowork 的 `device_bash`（使用者電腦上的 shell）也會去重：指令�
 
 | mod | 做什麼 |
 |---|---|
-| `agent-board`（駕駛艙面板） | 「現在」大卡、待辦分格進度、三色工作量長條與三張小卡（交給 Sonnet／Haiku 的比例、瘦身擋下的量、主對話 context）、動作時間線（白話與原始指令可切換、子 agent 縮排、連續相同動作合併、最多 40 筆）、碰過的檔案（改過的附增刪行數，讀過的可展開），以及子 agent 列表（類型、模型、狀態、經過時間、token、估計金額）。桌面版／VS Code／手機用 Svg 畫圖像版，終端機用文字與色塊。可以縮小成一行摘要，用 `/agent-board` 開關；底部有白話／原始指令與「⇄ 回覆：精簡／詳細」切換鍵。工具呼叫只觀察、不改動 |
+| `agent-board`（駕駛艙面板） | 由上到下：工作中／等你／閒置；守門被關掉時的一行提示；「現在」大卡與計畫進度；時間線（依提問分段，新的在上，較早的段落收成一行；連續查資料的動作合成一行、失敗不合併；子 agent 的動作收在派工那行；每段最多保留 60 行，步數照實累計；點一行看原始指令）；三色工作量長條與三張小卡（交給子 agent 的比例、瘦身擋下的量、主對話 context）；子 agent 列表（類型、模型、狀態、經過時間、token、估計金額）；改過的檔案（含用指令改的；看不出改了哪些時寫「至少 N 個」）；一行額度。桌面版／VS Code／手機用 Svg 畫圖像版，終端機用文字與色塊。可以縮小成一行摘要，用 `/agent-board` 開關；底部只有「⇄ 回覆：精簡／詳細」與「縮小」兩顆按鈕。工具呼叫與權限詢問只觀察、不改動。「等你」靠權限詢問事件判斷，在 Claude App 會不會觸發尚未實測 |
 | `reply-detail` | 在 system prompt 注入回覆格式：預設精簡三段（現況／你要做的／需要你決定或提供），只對主對話生效。看板的切換鍵切到「詳細」後，之後每則回覆都是詳細版，直到切回精簡；只要單次詳細版時，直接輸入「詳細說明」就會把上一則改寫成詳細版 |
 
 安裝：用 plugin 市集的話是 `/plugin install agent-board@chutora`、`/plugin install reply-detail@chutora`；用 install.sh 的話加 `--with-agent-board`、`--with-reply-detail`（VS Code 不能帶 `--plugin-dir`，腳本會把目錄加進 `settings.json` 的 `env.CLAUDE_CODE_PLUGIN_DIRS`）。裝完在 VS Code 執行 Developer: Reload Window。

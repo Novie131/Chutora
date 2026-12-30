@@ -182,7 +182,7 @@
 | 三種模式 | 指令 | `/chutora mode economy`／`balanced`／`quality`：改變 session 開始時帶入的派工慣例、瘦身門檻與反問題數，不改各 agent 的模型 |
 | 中英雙語 | 自動 | 提醒訊息、狀態列、`/chutora` 依系統語言切換；`/chutora lang zh`／`en`／`auto` 可固定 |
 | 駕駛艙狀態列 | 自動（設好狀態列後） | Claude 工作時狀態列即時顯示目前動作：`▶ worker·Sonnet 跑測試 npm test · 12s │ 5h 42%(2h13m) │ 週 18%(週四23:15) │ ctx 95k/120k │ 上輪 12.3k │ 淨省≈+3k │ 本次 42k tok`；閒置時顯示上面的精簡版。只用官方狀態列與標準 hooks，`CHUTORA_ACTIVITY=0` 關閉 |
-| 駕駛艙面板（`agent-board`） | 選裝 | 輸入框上方或側邊的常駐面板：「現在」大卡、待辦分格進度、三色工作量長條（交出去的比例、瘦身擋下的量、主對話 context）、動作時間線（白話＋原始指令、子 agent 縮排在派工下）、碰過的檔案（附增刪行數）、子 agent 列表。桌面版／VS Code／手機用圖像版，終端機用文字版。用 `/agent-board` 開關 |
+| 駕駛艙面板（`agent-board`） | 選裝 | 輸入框上方或側邊的常駐面板：工作中／等你／閒置、「現在」大卡與計畫進度、依提問分段的時間線（子 agent 收在派工那行，點一行看原始指令）、三色工作量長條（交給子 agent 的比例、瘦身擋下的量、主對話 context）、子 agent 列表、改過的檔案、一行額度；守門被關掉時才多一行提示。桌面版／VS Code／手機用圖像版，終端機用文字版。用 `/agent-board` 開關 |
 | `reply-detail` | 選裝 | 回覆預設精簡三段（現況／你要做的／需要你決定或提供）；用看板的「⇄ 回覆：精簡／詳細」切換，或輸入「詳細說明」單次改寫成詳細版 |
 | `route-setup` | 指令 | 一次性完整設定：記憶庫、Haiku 版 Explore、自動壓縮門檻、狀態列。一次只問一項，改設定前先備份 |
 
@@ -200,7 +200,7 @@
 |---|---|---|
 | 狀態列額度與淨省 | 選裝（設好狀態列後） | 見上方「用量狀態列」；額度讀自 Claude Code 傳給狀態列的資料，有讀數才顯示 |
 | Mac 選單列 | 選裝 | SwiftBar／xbar 外掛，在選單列顯示 Claude 與 Codex 的 5 小時、每週額度，點開看重置時間與上一輪 token。`bash install.sh --with-menubar` 安裝，細節見 [menubar/README.md](menubar/README.md) |
-| 駕駛艙「額度」區 | 選裝（`agent-board`） | 面板裡顯示 5 小時／每週用量、重置時間與上一輪 token；只在 Claude Code 顯示（Cowork 目前畫不出面板） |
+| 駕駛艙「額度」區 | 選裝（`agent-board`） | 面板裡用一行顯示 5 小時／每週用量與重置時間；只在 Claude Code 顯示（Cowork 目前畫不出面板） |
 
 限制：Opus／Sonnet 分項額度外掛拿不到，所以不顯示；固定開銷（SessionStart 注入加 skills／agents 描述）會被計入「淨」，所以淨省≈ 可能是負值。
 

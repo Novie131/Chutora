@@ -67,8 +67,10 @@ export function statusLabel(status) {
 // 價格表：每百萬 token 美元，與 skills/usage-stats/usage_stats.py 的 PRICES 同值（該檔在別的外掛，不 import）。
 // 欄位順序：[input, output, cache read, 5 分鐘寫入]。模型名用前綴比對。
 const PRICES = {
+  'claude-opus-5-6': [4, 20, 0.2, 5],
   'claude-opus-5-5': [4, 20, 0.2, 5],
-  'claude-sonnet-5-5': [2, 10, 0.2, 2.5],
+  'claude-sonnet-5-6': [2, 10, 0.1, 2.5],
+  'claude-sonnet-5-5': [2, 10, 0.1, 2.5],
 }
 // Haiku 依該次請求的 prompt（input+cache_read+cache_write）分兩段價
 const HAIKU_PREFIX = 'claude-haiku-5-5'

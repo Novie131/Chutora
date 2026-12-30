@@ -1,6 +1,10 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { DECK_LABELS } from '../hooks/deck-view.js'
-import { plain, newDeck, callStart, callEnd, todoProgress, addUsage, workload, progressSvg, workloadSvg, iconSvg, normalizeLimits, applyMeasure, recordTurn, mergeUsageFile, resetLabel, quotaSvg } from '../hooks/deck-logic.js'
+import {
+  plain, newDeck, callStart, callEnd, todoProgress, addUsage, workload, progressSvg, workloadSvg, iconSvg, normalizeLimits, applyMeasure, mergeUsageFile, resetLabel, pctColor,
+  addPrompt, turnStart, turnEnd, deckState, linkAgent, itemTitle, bashWrites,
+} from '../hooks/deck-logic.js'
+import CASES from './plain-cases.js'
 
 test('白話翻譯：與 chutora 狀態列同一份規則', async () => {
   expect(plain('Bash', { command: 'cd app && npm test -- checkout' }).text).toBe('跑測試')
@@ -12,31 +16,49 @@ test('白話翻譯：與 chutora 狀態列同一份規則', async () => {
   expect(plain('Unknown', {}).text).toBe('Unknown')
 })
 
-test('時間線：子 agent 標名、連續相同動作合併、檔案增刪行數、待辦與工作量', async () => {
+const items = (d: any) => d.turns.flatMap((t: any) => t.items)
+// 跑完一個工具呼叫
+function run(d: any, id: string, call: any, ran: any = { result: 'x' }, info = new Map()) {
+  callStart(d, { tool_use_id: id, ...call }, 0, info, 'zh')
+  return callEnd(d, id, ran, 1)
+}
+
+test('改過的檔案：Write、NotebookEdit、MultiEdit 都列入並算對行數', async () => {
+  const d = newDeck()
+  run(d, 'w1', { tool: 'Write', file_path: '/p/a.txt', content: 'x\ny\n' })
+  run(d, 'w2', { tool: 'NotebookEdit', notebook_path: '/p/b.ipynb', new_source: 'x' })
+  run(d, 'w3', { tool: 'MultiEdit', file_path: '/p/c.txt', edits: [{ old_string: 'a\nb', new_string: 'a\nc' }, { old_string: '', new_string: 'z' }] })
+  run(d, 'w4', { tool: 'Write', file_path: '/p/no.txt', content: 'x' }, { isError: true })
+  expect([...d.edited].map(([p, v]: any) => [p, v.plus, v.minus])).toEqual([['/p/a.txt', 2, 0], ['/p/b.ipynb', 1, 0], ['/p/c.txt', 2, 1]])
+  expect(items(d).length).toBe(4)
+})
+
+test('驗收9：同一組指令的說明文字（deck.py 用同一份 plain-cases.js）', async () => {
+  for (const [tool, input, lang, want] of CASES as any[]) expect([input.command, plain(tool, input, lang).text]).toEqual([input.command, want])
+})
+
+test('時間線：依提問分段、子 agent 動作收在派工行、檔案增刪行數、待辦與工作量', async () => {
   const d = newDeck()
   const info = new Map([['a1', { type: 'worker', model: 'Sonnet' }]])
-  callStart(d, { tool: 'Grep', tool_use_id: 'c1', pattern: 'TypeError', path: '/a/src' }, 0, info, 'zh')
-  callEnd(d, 'c1', { result: 'x' }, 1000)
-  callStart(d, { tool: 'Read', tool_use_id: 'c2', file_path: '/a/src/checkout.ts', agentId: 'a1' }, 1000, info, 'zh')
-  callEnd(d, 'c2', { result: 'x' }, 1400)
-  callStart(d, { tool: 'Read', tool_use_id: 'c3', file_path: '/a/src/checkout.ts', agentId: 'a1' }, 1500, info, 'zh')
-  callEnd(d, 'c3', { result: 'x' }, 1600)
-  callStart(d, { tool: 'Edit', tool_use_id: 'c4', file_path: '/a/src/checkout.ts', old_string: 'a', new_string: 'a\nb', agentId: 'a1' }, 2000, info, 'zh')
-  callEnd(d, 'c4', { result: 'x' }, 4000)
-  callStart(d, { tool: 'Bash', tool_use_id: 'c5', command: 'npm test', agentId: 'a1' }, 4000, info, 'zh')
-  callEnd(d, 'c5', { isError: true, result: 'x' }, 9000)
-  callStart(d, { tool: 'TodoWrite', tool_use_id: 'c6', todos: [{ content: 'a', status: 'completed' }, { content: 'b', activeForm: '補測試', status: 'in_progress' }, { content: 'c', status: 'pending' }] }, 9000, info, 'zh')
-  callEnd(d, 'c6', { result: 'x' }, 9100)
+  addPrompt(d, '修 checkout\n第二行不顯示', 0)
+  callStart(d, { tool: 'Agent', tool_use_id: 'g1', subagent_type: 'chutora:worker', description: '修 checkout' }, 0, info, 'zh')
+  linkAgent(d, 'g1', 'a1')
+  run(d, 'c2', { tool: 'Read', file_path: '/a/src/checkout.ts', agentId: 'a1' }, undefined, info)
+  run(d, 'c3', { tool: 'Read', file_path: '/a/src/checkout.ts', agentId: 'a1' }, undefined, info)
+  run(d, 'c4', { tool: 'Edit', file_path: '/a/src/checkout.ts', old_string: 'a', new_string: 'a\nb', agentId: 'a1' }, undefined, info)
+  run(d, 'c5', { tool: 'Bash', command: 'npm test', agentId: 'a1' }, { isError: true }, info)
+  run(d, 'x1', { tool: 'Read', file_path: '/z', agentId: 'zz' }, undefined, info)
+  run(d, 'c6', { tool: 'TodoWrite', todos: [{ content: 'a', status: 'completed' }, { content: 'b', activeForm: '補測試', status: 'in_progress' }, { content: 'c', status: 'pending' }] })
 
-  expect(d.events.map((e) => [e.who, e.text, e.status, e.count])).toEqual([
-    ['main', '在 src 裡找「TypeError」', 'ok', 1],
-    ['worker', '讀 checkout.ts', 'ok', 2],
-    ['worker', '修改 checkout.ts', 'ok', 1],
-    ['worker', '跑測試', 'error', 1],
-    ['main', '更新待辦清單（1/3）', 'ok', 1],
+  expect(d.turns.map((t: any) => [t.text, t.steps])).toEqual([['修 checkout', 7]])
+  const [dispatch, stray] = d.turns[0].items
+  expect([dispatch.text, dispatch.steps]).toEqual(['worker：修 checkout', 4])
+  expect(dispatch.children.map((e: any) => [itemTitle(e), e.status])).toEqual([
+    ['查資料：讀 checkout.ts 等 2 步', 'ok'], ['修改 checkout.ts', 'ok'], ['跑測試', 'error'],
   ])
-  expect(d.edited.get('/a/src/checkout.ts')).toEqual({ plus: 2, minus: 1 })
-  expect([...d.read]).toEqual(['/a/src/checkout.ts'])
+  // 對不到派工的子 agent 動作照一般動作列出並標執行者
+  expect([stray.who, stray.text]).toEqual(['agent', '讀 z'])
+  expect(d.edited.get('/a/src/checkout.ts')).toEqual({ plus: 1, minus: 0, counted: true })
   expect(todoProgress(d)).toEqual({ done: 1, total: 3, current: '補測試', next: 'c', states: ['completed', 'in_progress', 'pending'] })
 
   addUsage(d, { input_tokens: 1000, cache_creation_input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 50000 }, 'claude-opus-5-5', true)
@@ -46,13 +68,115 @@ test('時間線：子 agent 標名、連續相同動作合併、檔案增刪行�
   expect(d.mainContext).toBe(51000)
 })
 
-test('時間線最多保留 40 筆；SVG 圖塊在字元上限內', async () => {
+test('沒有提問就建無標題段；最多 10 段', async () => {
   const d = newDeck()
-  for (let i = 0; i < 60; i++) {
-    callStart(d, { tool: 'Bash', tool_use_id: 'x' + i, command: 'echo ' + i }, i, new Map(), 'zh')
-    callEnd(d, 'x' + i, { isError: i % 2 === 0, result: '' }, i + 1)
-  }
-  expect(d.events.length).toBe(40)
+  run(d, 'n1', { tool: 'Read', file_path: '/a' })
+  expect(d.turns.map((t: any) => t.text)).toEqual([''])
+  for (let i = 0; i < 12; i++) addPrompt(d, 'p' + i, i)
+  expect(d.turns.map((t: any) => t.text)).toEqual(['p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10', 'p11'])
+})
+
+test('驗收1：回合中沒有工具是工作中；中斷與錯誤後回到閒置', async () => {
+  const d = newDeck()
+  expect(deckState(d)).toBe('idle')
+  turnStart(d, 0)
+  expect(deckState(d)).toBe('working')
+  run(d, 'r1', { tool: 'Read', file_path: '/a' })
+  expect(deckState(d)).toBe('working')
+  turnEnd(d, 5)
+  expect(deckState(d)).toBe('idle')
+  // 中斷時還沒收尾的提問不會卡在「等你」
+  turnStart(d, 6)
+  callStart(d, { tool: 'AskUserQuestion', tool_use_id: 'q' }, 6, new Map(), 'zh')
+  turnEnd(d, 7)
+  expect(deckState(d)).toBe('idle')
+})
+
+test('驗收3：213 個動作步數顯示 213（不受保留上限與合併影響）', async () => {
+  const d = newDeck()
+  addPrompt(d, '很多事', 0)
+  for (let i = 0; i < 213; i++) run(d, 'x' + i, i < 100 ? { tool: 'Read', file_path: '/f' + i } : { tool: 'Bash', command: 'frob ' + i, description: '第 ' + i + ' 件' })
+  expect(d.turns[0].steps).toBe(213)
+  expect(d.callCount).toBe(213)
+  expect(d.turns[0].items.length).toBe(60)
+  expect(d.turns[0].dropped > 0).toBe(true)
+})
+
+test('驗收4：update_plan 的 items、advance、done＋start', async () => {
+  const d = newDeck()
+  const plan = (id: string, input: any, extra: any = {}) => run(d, id, { tool: 'mcp__ccd_turn__update_plan', ...input, ...extra })
+  plan('p1', { items: [{ content: '一', status: 'in_progress' }, { content: '二', status: 'pending' }, { content: '三', status: 'pending' }], scope: 'x' })
+  expect(todoProgress(d)).toEqual({ done: 0, total: 3, current: '一', next: '二', states: ['in_progress', 'pending', 'pending'] })
+  plan('p2', { advance: true })
+  expect(todoProgress(d)?.states).toEqual(['completed', 'in_progress', 'pending'])
+  plan('p3', { done: [2], start: 3 })
+  expect(todoProgress(d)?.states).toEqual(['completed', 'completed', 'in_progress'])
+  // 子 agent 與失敗的呼叫不算
+  plan('p4', { advance: true }, { agentId: 'a1' })
+  run(d, 'p5', { tool: 'mcp__ccd_turn__update_plan', advance: true }, { isError: true })
+  expect(todoProgress(d)?.done).toBe(2)
+  // 多種來源：用最後更新的那個
+  run(d, 't1', { tool: 'TodoWrite', todos: [{ content: 'z', status: 'pending' }] })
+  expect(todoProgress(d)?.total).toBe(1)
+  plan('p6', { advance: true })
+  expect(todoProgress(d)?.done).toBe(3)
+})
+
+test('驗收5：heredoc 寫檔列入改過的檔案；讀取與轉向丟棄不算', async () => {
+  const d = newDeck()
+  d.cwd = '/work'
+  const ev = run(d, 'h', { tool: 'Bash', command: "cat > a.txt <<'EOF'\nrm b.txt > c.txt\nEOF" })
+  expect(ev.text).toBe('寫入 a.txt')
+  expect([...d.edited.keys()]).toEqual(['/work/a.txt'])
+  for (const [i, c] of ['cat a.txt', 'cmd 2>&1', 'cmd >/dev/null', 'grep "a > b" x', 'echo x > /tmp/t', 'echo x > /private/tmp/x/scratchpad/t'].entries()) run(d, 'n' + i, { tool: 'Bash', command: c })
+  expect([...d.edited.keys()]).toEqual(['/work/a.txt'])
+  expect(d.editedPartial).toBe(false)
+  // 相對與絕對路徑的同一個檔只算一次
+  run(d, 'e', { tool: 'Edit', file_path: '/work/a.txt', old_string: 'x\ny\nz', new_string: 'x\nY\nz' })
+  expect([...d.edited]).toEqual([['/work/a.txt', { plus: 1, minus: 1, counted: true }]])
+})
+
+test('改過的檔案：各種指令的目標，看不出的標成部分', async () => {
+  const files = (c: string) => bashWrites(c, '/w').files
+  expect(files("sed -i '' 's/a/b/' src/x.js")).toEqual(['/w/src/x.js'])
+  expect(files("sed -i -e 's/a/b/' x y")).toEqual(['/w/x', '/w/y'])
+  expect(files('mv a.js lib/b.js')).toEqual(['/w/lib/b.js'])
+  expect(files('cp a.js b.js dist/')).toEqual(['/w/dist/a.js', '/w/dist/b.js'])
+  expect(files('cd sub && rm -f old.js; ls | tee ../n.txt')).toEqual(['/w/sub/old.js', '/w/n.txt'])
+  expect(files('rm "app/[id]/page.tsx"')).toEqual(['/w/app/[id]/page.tsx'])
+  // cd 到變數之後位置不明：相對路徑不列、標成部分；再 cd 到絕對路徑就恢復
+  expect(bashWrites('cd $D && echo x > a.txt && rm b.txt', '/w')).toEqual({ files: [], partial: true })
+  expect(bashWrites('cd "$D"; cd sub; echo x > a.txt; echo y > /w/c.txt', '/w')).toEqual({ files: ['/w/c.txt'], partial: true })
+  expect(bashWrites('cd $D; cd /w/lib; echo x > a.txt', '/w')).toEqual({ files: ['/w/lib/a.txt'], partial: false })
+  expect(bashWrites('cd $D && cat a.txt', '/w')).toEqual({ files: [], partial: false })
+  expect(bashWrites('rm *.log; echo > "$OUT"', '/w')).toEqual({ files: [], partial: true })
+  for (const c of ['python3 gen.py', 'git checkout -- x', 'git apply p.diff', 'npx prettier --write .']) expect([c, bashWrites(c, '/w').partial]).toEqual([c, true])
+  for (const c of ['git status', 'git diff', 'npm test', 'node --version', 'ls -la']) expect([c, bashWrites(c, '/w').partial]).toEqual([c, false])
+})
+
+test('驗收6：主對話全是 Sonnet、沒有子 agent，委派 0%', async () => {
+  const d = newDeck()
+  addUsage(d, { input_tokens: 5000, output_tokens: 100 }, 'claude-sonnet-5-6', true)
+  expect(workload(d).delegated).toBe(0)
+})
+
+test('驗收8：失敗的動作不會被合併掉', async () => {
+  const d = newDeck()
+  run(d, '1', { tool: 'Read', file_path: '/a' })
+  run(d, '2', { tool: 'Read', file_path: '/b' }, { isError: true })
+  run(d, '3', { tool: 'Read', file_path: '/c' })
+  run(d, '4', { tool: 'Grep', pattern: 'x' })
+  run(d, '5', { tool: 'Bash', command: 'git status' })
+  run(d, '6', { tool: 'Bash', command: 'npm test' })
+  run(d, '7', { tool: 'Bash', command: 'npm test' })
+  run(d, '8', { tool: 'Bash', command: 'npm test' }, { deny: 'no' })
+  expect(items(d).map((e: any) => [itemTitle(e), e.status])).toEqual([
+    ['讀 a', 'ok'], ['讀 b', 'error'], ['查資料：讀 c 等 3 步', 'ok'], ['跑測試 ×2', 'ok'], ['跑測試', 'error'],
+  ])
+  expect(items(d)[2].raws).toEqual(['Read /c', 'Grep "x"', 'git status'])
+})
+
+test('SVG 圖塊在字元上限內', async () => {
   expect(progressSvg(['completed', 'in_progress', 'pending']).length).toBeLessThan(131072)
   expect(workloadSvg({ opus: 1, sonnet: 2, haiku: 3, other: 0, total: 6 }).includes('#A78BFA')).toBe(true)
   expect(iconSvg('chute').startsWith('<svg')).toBe(true)
@@ -72,11 +196,11 @@ function setup(on: any) {
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test('駕駛艙面板（' + surface + '）：現在、時間線、子 agent 縮排、檔案、按鈕', async ($, on) => {
+  test('駕駛艙面板（' + surface + '）：現在、時間線、子 agent、檔案、按鈕', async ($, on) => {
     setup(on)
     await $.session.start({ surface, isInteractive: true, cwd: '/work' })
     await $.agent.spawn({ prompt: 'x', description: '修 checkout', subagentType: 'chutora:worker', isBackground: true, origin: { kind: 'model' } } as any)
-    await $.tool.call({ tool: 'Grep', pattern: 'TypeError', path: '/a/src' } as any)
+    await $.tool.call({ tool: 'Grep', tool_use_id: 'g', pattern: 'TypeError', path: '/a/src' } as any)
     await $.tool.call({ tool: 'Edit', file_path: '/a/src/checkout.ts', old_string: 'a', new_string: 'a\nb\nc', replace_all: false, agentId: 'a1' } as any)
     const ui = await $.ui.mount({
       plugin: 'agent-board', component: 'Pane', requestId: 'agent-board', surface,
@@ -88,18 +212,20 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ type: 'Text', text: /修改 checkout\.ts/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^worker$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^改過 1$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^\+3$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^\+2$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /估計（API 牌價）/ })).toBeDefined()
     if (surface === 'desktop') expect(await ui.find({ type: 'Svg' })).toBeDefined()
     else expect(await ui.find({ type: 'Svg' })).toBeUndefined()
-    // 切到原始指令：時間線改顯示原始指令
-    await ui.press({ key: 'raw' })
+    // 底部只有回覆模式與縮小；點一行展開原始指令
+    for (const key of ['plain', 'raw']) expect(await ui.find({ key })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /^Grep "TypeError" src$/ })).toBeUndefined()
+    await ui.press({ key: 'ev-g' })
     expect(await ui.find({ type: 'Text', text: /^Grep "TypeError" src$/ })).toBeDefined()
-    await ui.press({ key: 'plain' })
-    expect(await ui.find({ type: 'Text', text: /在 src 裡找「TypeError」/ })).toBeDefined()
+    await ui.press({ key: 'ev-g' })
+    expect(await ui.find({ type: 'Text', text: /^Grep "TypeError" src$/ })).toBeUndefined()
     await ui.unmount()
 
-    // 窄面板（30 欄）：時間線改直排（第一行誰做的＋狀態）、「現在」卡的時間放最下面一行
+    // 窄面板（30 欄）：時間線改直排（第一行時間＋狀態）
     const keysOf = async (u: any) => (await u.findAll({ type: 'Box' })).map((b: any) => String(b.key ?? ''))
     const narrow = await $.ui.mount({
       plugin: 'agent-board', component: 'Pane', requestId: 'agent-board', surface,
@@ -108,11 +234,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     } as any)
     const nk = await keysOf(narrow)
     expect(nk.some((k: string) => k.startsWith('evh-'))).toBe(true)
-    // Text 不帶 key，用文字認：窄面板是「時間 · 第 n 個動作」同一行
-    expect(await narrow.find({ type: 'Text', text: / · 第 \d+ 個動作$/ })).toBeDefined()
+    expect(await narrow.find({ type: 'Text', text: /個動作/ })).toBeUndefined()
     expect((await narrow.find({ key: 'stats' }))?.props.flexDirection).toBe('column')
     // 會換行的列只能給左右間距（columnGap）：gap 連上下一起給，換行後會多一整行空白
-    const wrapKeys = (k: string) => ['hd', 'now-hd', 'legend', 'f-list', 'tk'].includes(k) || k.startsWith('qr-')
+    const wrapKeys = (k: string) => ['hd', 'now-hd', 'legend', 'f-list', 'quota'].includes(k) || k.startsWith('qr-')
     const wraps = (await narrow.findAll({ type: 'Box' })).filter((b: any) => wrapKeys(String(b.key ?? '')))
     expect(wraps.map((b: any) => b.key)).toEqual(expect.arrayContaining(['hd', 'now-hd', 'legend', 'f-list']))
     for (const b of wraps) if (b.props.flexDirection === 'row') expect([b.key, b.props.gap]).toEqual([b.key, undefined])
@@ -129,8 +254,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
       props: { title: '駕駛艙', isFocused: true, bodyColumns: 50, placement: 'inline', scroll: { offset: 0, bodyRows: 30 }, view: {} },
     } as any)
     expect((await keysOf(mid)).some((k: string) => k.startsWith('evh-'))).toBe(false)
-    expect(await mid.find({ type: 'Text', text: / · 第 \d+ 個動作$/ })).toBeUndefined()
-    expect(await mid.find({ type: 'Text', text: /^第 \d+ 個動作$/ })).toBeDefined()
     expect((await mid.find({ key: 'stats' }))?.props.flexDirection).toBe('column')
     await mid.unmount()
     // 70 欄：圖形介面統計卡並排
@@ -158,16 +281,13 @@ const RL = [
 ]
 const T0 = Date.parse('2026-11-09T08:00:00.000Z')
 
-test('額度：讀數正規化、空讀數不清舊值、上一輪 token（cache 讀取不算進 total）', async () => {
+test('額度：讀數正規化、空讀數不清舊值', async () => {
   expect(normalizeLimits(RL)).toEqual({ five_hour: { pct: 42, resets_at: Date.parse('2026-11-09T10:13:00.000Z') / 1000 }, seven_day: { pct: 18.5, resets_at: Date.parse('2026-11-12T06:00:00.000Z') / 1000 } })
   expect(normalizeLimits([{ kind: 'five_hour', percentUsed: 'x' }, null])).toEqual({})
   const d = newDeck()
   expect(applyMeasure(d, RL)).toBe(true)
   expect(applyMeasure(d, [])).toBe(false)
   expect(d.quota.limits.five_hour.pct).toBe(42)
-  expect(recordTurn(d, { input_tokens: 10, cache_creation_input_tokens: 200, cache_read_input_tokens: 5000, output_tokens: 30 })).toBe(true)
-  expect(d.quota.lastTurn).toEqual({ input: 10, cache_write: 200, cache_read: 5000, output: 30, total: 240 })
-  expect(recordTurn(d, undefined)).toBe(false)
 })
 
 test('額度：寫入 usage.json 只在較新時覆蓋並保留其他欄位；壞檔當空', async () => {
@@ -190,9 +310,7 @@ test('額度：重置時間文字與長條圖', async () => {
   expect(resetLabel(sec(-1000), T0)).toBe('即將重置')
   expect(resetLabel(sec(3 * 86400e3), T0)).toMatch(/^週[日一二三四五六] \d\d:\d\d$/)
   expect(resetLabel(sec(3 * 86400e3), T0, 'en')).toMatch(/^[A-Z][a-z]{2} \d\d:\d\d$/)
-  expect(quotaSvg(96, 200).includes('#F85149')).toBe(true)
-  expect(quotaSvg(85, 200).includes('#E3B341')).toBe(true)
-  expect(quotaSvg(10, 200).includes('#3FB950')).toBe(true)
+  expect([pctColor(96), pctColor(85), pctColor(10)]).toEqual(['#F85149', '#E3B341', '#3FB950'])
 })
 
 function quotaSetup(on: any, writes: string[], file?: string, usage: any = { rateLimits: RL }, lang = 'zh') {
@@ -219,7 +337,7 @@ function quotaSetup(on: any, writes: string[], file?: string, usage: any = { rat
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test('駕駛艙額度區（' + surface + '）：5h／週、重置、上一輪 token、寫入 usage.json', async ($, on) => {
+  test('駕駛艙額度區（' + surface + '）：5h／週、重置、沒有上一輪 token、寫入 usage.json', async ($, on) => {
     const writes: string[] = []
     quotaSetup(on, writes, JSON.stringify({ v: 1, claude: { net: 7 } }))
     await $.session.start({ surface, isInteractive: true, cwd: '/work' })
@@ -239,12 +357,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
       viewport: { columns: 100, rows: 40 },
       props: { title: '駕駛艙', isFocused: true, bodyColumns: 70, placement: 'inline', scroll: { offset: 0, bodyRows: 30 }, view: {} },
     } as any)
-    expect(await ui.find({ type: 'Text', text: /^總額度（不含分模型）$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^額度$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^97%$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /重置 1h30m 後/ })).toBeDefined()
-    // 上一輪 token 拆成「名稱 數字」小組，窄面板才能整組換行
-    expect(await ui.find({ type: 'Text', text: /^上一輪 token$/ })).toBeDefined()
-    for (const s of [/^快取寫$/, /^1\.5k$/, /^快取讀$/, /^90k$/, /^300$/]) expect(await ui.find({ type: 'Text', text: s })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /上一輪 token|快取寫|快取讀/ })).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: /沒有額度讀數/ })).toBeUndefined()
     await ui.unmount()
 
@@ -256,9 +372,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     } as any)
     if (surface === 'desktop') {
       // 圖示固定寬沒關係，長條（額度）不能帶固定寬
-      // Svg 的 key 不會帶出來，用 alt 認：額度條 alt 是「97%」、工作量條是「workload」
-      const bars = (await narrow.findAll({ type: 'Svg' })).filter(s => /%$|^workload$/.test(String(s.props.alt)))
-      expect(bars.length).toBe(2)
+      // Svg 的 key 不會帶出來，用 alt 認：工作量條 alt 是「workload」；額度是一行文字
+      const bars = (await narrow.findAll({ type: 'Svg' })).filter(s => /^workload$/.test(String(s.props.alt)))
+      expect(bars.length).toBe(1)
       for (const s of bars) expect(s.props.width).toBeUndefined()
     }
     expect(await narrow.find({ type: 'Text', text: /^Flight Deck$/ })).toBeUndefined()
@@ -314,8 +430,8 @@ test('額度寫檔失敗時安靜略過，且檔案較新時不覆蓋', async ($
   expect(writes.length).toBe(0)
 })
 
-// ---- Chutora 狀態區 ----
-import { buildStatus, statusText, parseMode, toggleOn, isCowork } from '../hooks/chutora-status.js'
+// ---- chutora 守門提示 ----
+import { buildStatus, parseMode, toggleOn } from '../hooks/chutora-status.js'
 
 async function chutoraPane($: any, on: any, opts: { env?: Record<string, string>; files?: Record<string, string> | null; lang?: string }) {
   const files = opts.files
@@ -351,64 +467,154 @@ test('Chutora 狀態純邏輯：讀值規則與 chutora.py 一致', async () => 
   expect(toggleOn('1', ' OFF \n')).toBe(false)
   expect(toggleOn(undefined, 'on')).toBe(true)
   expect(toggleOn('', '')).toBe(true)
-  expect(isCowork('remote_cowork_desktop')).toBe(true)
-  expect(isCowork('cli')).toBe(false)
-  expect(isCowork(undefined)).toBe(false)
   expect(buildStatus({ installed: false, modeText: 'quality', env: {}, files: {}, lang: 'zh' })).toBe(null)
-  expect(statusText(null, true, 'zh')).toBe(null)
 })
 
-test('Chutora 狀態區：預設值（有目錄、沒有任何檔案）', async ($, on) => {
-  const ui = await chutoraPane($, on, { files: {} })
-  expect(await ui.find({ type: 'Text', text: /^Chutora 狀態$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^模式 平衡・語言 中文$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^瘦身 開・去重 開・MCP 瘦身 開・守門 開・觀察紀錄 開$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /Cowork/ })).toBeUndefined()
+const guardLine = /守門已關閉|Guard is off/
+
+test('驗收7：守門開著（預設、其他開關關閉、quality、Cowork）沒有任何 Chutora 區', async ($, on) => {
+  const ui = await chutoraPane($, on, { files: { trim: 'off\n', mode: 'quality\n' }, env: { CLAUDE_CODE_ENTRYPOINT: 'remote_cowork_desktop' } })
+  expect(await ui.find({ type: 'Text', text: /Chutora 狀態|^模式 |瘦身 |Cowork/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: guardLine })).toBeUndefined()
 })
 
-test('Chutora 狀態區：trim 檔為 off → 瘦身關', async ($, on) => {
-  const ui = await chutoraPane($, on, { files: { trim: 'off\n' } })
-  expect(await ui.find({ type: 'Text', text: /^瘦身 關・去重 開・/ })).toBeDefined()
-})
-
-test('Chutora 狀態區：CHUTORA_GUARD=0 → 守門關（沒有目錄也顯示）', async ($, on) => {
+test('驗收7：守門關閉時只有一行提示（沒有目錄也顯示）', async ($, on) => {
   const ui = await chutoraPane($, on, { files: null, env: { CHUTORA_GUARD: '0' } })
-  expect(await ui.find({ type: 'Text', text: /守門 關・觀察紀錄 開$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^守門已關閉$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^模式 |瘦身 /  })).toBeUndefined()
 })
 
-test('Chutora 狀態區：mode 檔為 quality（英文）', async ($, on) => {
-  const ui = await chutoraPane($, on, { files: { mode: 'quality\n' }, lang: 'en' })
-  expect(await ui.find({ type: 'Text', text: /^Chutora status$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^Mode quality · Language English$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^trim on · dedup on · mcp-trim on · guard on · observe on$/ })).toBeDefined()
+test('驗收7：守門檔為 off（英文）', async ($, on) => {
+  const ui = await chutoraPane($, on, { files: { guard: 'off\n' }, lang: 'en' })
+  expect(await ui.find({ type: 'Text', text: /^Guard is off$/ })).toBeDefined()
 })
 
-test('Chutora 狀態區：Cowork 才有提示行（中文）', async ($, on) => {
-  const ui = await chutoraPane($, on, { files: {}, env: { CLAUDE_CODE_ENTRYPOINT: 'remote_cowork_desktop' } })
-  expect(await ui.find({ type: 'Text', text: /^Cowork：這些設定只到這個 task 結束$/ })).toBeDefined()
-})
-
-test('Chutora 狀態區：Cowork 提示行（英文）；非 Cowork 沒有', async ($, on) => {
-  const ui = await chutoraPane($, on, { files: {}, lang: 'en', env: { CLAUDE_CODE_ENTRYPOINT: 'remote_cowork_x' } })
-  expect(await ui.find({ type: 'Text', text: /^Cowork: these settings last until this task ends$/ })).toBeDefined()
-  expect(statusText(buildStatus({ installed: true, modeText: '', env: {}, files: {}, lang: 'en' }), false, 'en')?.note).toBe(null)
-})
-
-test('Chutora 狀態區：非 Cowork（cli）沒有提示行', async ($, on) => {
-  const ui = await chutoraPane($, on, { files: {}, env: { CLAUDE_CODE_ENTRYPOINT: 'cli' } })
-  expect(await ui.find({ type: 'Text', text: /^模式 / })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /Cowork/ })).toBeUndefined()
-})
-
-test('Chutora 狀態區：沒裝 chutora（沒有目錄、沒有 CHUTORA_ 環境變數）整區不顯示', async ($, on) => {
+test('驗收7：沒裝 chutora 不顯示；沒有子 agent 就沒有子 agent 區；底部只有兩顆按鈕', async ($, on) => {
   const ui = await chutoraPane($, on, { files: null })
-  expect(await ui.find({ type: 'Text', text: /Chutora 狀態/ })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /^模式 / })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /^駕駛艙$/ })).toBeDefined() // 面板其他部分照常
+  expect(await ui.find({ type: 'Text', text: guardLine })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^駕駛艙$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^子 agent$|估計（API 牌價）/ })).toBeUndefined()
+  expect((await ui.findAll({ type: 'Button' })).map((b: any) => b.key).sort()).toEqual(['collapse', 'mode'])
 })
 
-test('Chutora 狀態區：面板縮小時不顯示', async ($, on) => {
+test('驗收7：detailButton 關閉時底部只有縮小', { options: { detailButton: false } }, async ($, on) => {
   const ui = await chutoraPane($, on, { files: {} })
+  expect((await ui.findAll({ type: 'Button' })).map((b: any) => b.key)).toEqual(['collapse'])
+})
+
+test('守門提示：面板縮小時不顯示', async ($, on) => {
+  const ui = await chutoraPane($, on, { files: null, env: { CHUTORA_GUARD: '0' } })
   await ui.press({ key: 'collapse' })
-  expect(await ui.find({ type: 'Text', text: /^模式 / })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: guardLine })).toBeUndefined()
+})
+
+// ---- 回合、等你與展開（經由 hooks） ----
+async function deckPane($: any, columns = 70) {
+  return $.ui.mount({
+    plugin: 'agent-board', component: 'Pane', requestId: 'agent-board', surface: 'terminal',
+    viewport: { columns: 100, rows: 40 },
+    props: { title: '駕駛艙', isFocused: true, bodyColumns: columns, placement: 'inline', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  } as any)
+}
+const has = async ($: any, text: RegExp) => {
+  const ui = await deckPane($)
+  const found = !!(await ui.find({ type: 'Text', text }))
+  await ui.unmount()
+  return found
+}
+function turnSetup(on: any) {
+  setup(on)
+  on('turn.start', (_$: any, e: any) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  on('prompt.submit', (_$: any, e: any) => ({ text: e.text }))
+}
+const done = (reason: string, extra: any = {}) => ({ turnId: 't', answer: '', durationMs: 1, isAborted: reason === 'aborted', reason, ...extra }) as any
+
+test('驗收1：turn 事件：工作中、中斷與錯誤後閒置、子 agent 的 turn 事件不影響', async ($, on) => {
+  turnSetup(on)
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  expect(await has($, /^閒置$/)).toBe(true)
+  await $.turn.start({ text: 'x', turnId: 's', agentId: 'a1' } as any)
+  expect(await has($, /^思考或撰寫中$/)).toBe(false)
+  for (const reason of ['aborted', 'error', 'refusal', 'answer']) {
+    await $.turn.start({ text: 'x', turnId: 't' } as any)
+    expect(await has($, /^工作中 /)).toBe(true)
+    expect(await has($, /^思考或撰寫中$/)).toBe(true)
+    await $.turn.complete(done('answer', { agentId: 'a1' }))
+    expect(await has($, /^工作中 /)).toBe(true)
+    await $.turn.complete(done(reason))
+    expect([reason, await has($, /^閒置$/), await has($, /^工作中 |待命/)]).toEqual([reason, true, false])
+  }
+})
+
+test('驗收2：AskUserQuestion 執行中顯示等你', async ($, on) => {
+  let release: any
+  on('tool.call', () => new Promise((r) => { release = r }))
+  mock.clock(on)
+  on('session.start', () => ({ cwd: '/work' }))
+  on('command.register', () => ({ value: undefined }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.panes', () => ({ value: [] }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.close', () => ({ value: undefined }))
+  on('agent.list', () => ({ value: [] }))
+  on('turn.start', (_$: any, e: any) => ({ turnId: e.turnId }))
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await $.turn.start({ text: 'x', turnId: 't' } as any)
+  const call = $.tool.call({ tool: 'AskUserQuestion', questions: [] } as any)
+  for (let i = 0; i < 20 && !release; i++) await Promise.resolve()
+  expect(await has($, /^等你/)).toBe(true)
+  release({ result: 'ok' })
+  await call
+  expect(await has($, /^工作中 /)).toBe(true)
+})
+
+test('驗收2：權限詢問後顯示等你，工具開始執行後回到工作中；兩個 hook 回傳值原封不動', async ($, on) => {
+  turnSetup(on)
+  const asked = { decision: { behavior: 'deny', message: 'm' } }
+  const seen: any[] = []
+  on('classic.PermissionRequest', (_$: any, e: any) => { seen.push(e); return asked })
+  on('tool.run', (_$: any, e: any) => { seen.push(e); return { result: 'ran' } })
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await $.turn.start({ text: 'x', turnId: 't' } as any)
+  const answer = await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm x' } } as any)
+  expect(answer).toEqual(asked)
+  expect(seen[0].tool_input).toEqual({ command: 'rm x' })
+  expect(await has($, /^等你 /)).toBe(true)
+  expect(await has($, /等你決定是否允許 Bash/)).toBe(true)
+  const ran = await $.tool.run({ tool: 'Bash', tool_use_id: 'b', command: 'rm x' } as any)
+  expect(ran).toEqual({ result: 'ran' })
+  expect(seen[1].command).toBe('rm x')
+  expect(await has($, /^工作中 /)).toBe(true)
+})
+
+test('提問分段與展開：插話另開一段、超過 12 行收起、較早段點了展開', async ($, on) => {
+  turnSetup(on)
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await $.prompt.submit({ text: '第一個問題' } as any)
+  await $.tool.call({ tool: 'Read', tool_use_id: 'old', file_path: '/a/old.ts' } as any)
+  await $.prompt.submit({ text: '第二個問題' } as any)
+  for (let i = 0; i < 15; i++) await $.tool.call({ tool: 'Bash', tool_use_id: 'b' + i, command: 'frob', description: '第 ' + i + ' 件' } as any)
+  const ui = await deckPane($)
+  const lines = async () => (await ui.findAll({ type: 'Button' })).map((b: any) => String(b.key)).filter((k: string) => k.startsWith('ev-'))
+  expect((await lines()).length).toBe(12)
+  expect((await lines())[0]).toBe('ev-b14')
+  expect(await ui.find({ type: 'Text', text: /^還有 3 件$/ })).toBeDefined()
+  const more = (await ui.findAll({ type: 'Button' })).find((b: any) => String(b.key).startsWith('more-'))
+  await ui.press({ key: more!.key! })
+  expect((await lines()).length).toBe(15)
+  const older = (await ui.findAll({ type: 'Button' })).find((b: any) => String(b.key).startsWith('turn-'))
+  expect(older?.props.label).toBe('第一個問題')
+  await ui.press({ key: older!.key! })
+  expect(await lines()).toEqual(expect.arrayContaining(['ev-old']))
+})
+
+test('驗收8：點開一行看得到原始指令', async ($, on) => {
+  turnSetup(on)
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await $.tool.call({ tool: 'Bash', tool_use_id: 'r', command: 'frob --all', description: '整理資料' } as any)
+  const ui = await deckPane($)
+  expect(await ui.find({ type: 'Text', text: /^frob --all$/ })).toBeUndefined()
+  await ui.press({ key: 'ev-r' })
+  expect(await ui.find({ type: 'Text', text: /^frob --all$/ })).toBeDefined()
 })
